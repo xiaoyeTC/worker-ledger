@@ -178,6 +178,24 @@ try {
   log(await pa.waitFor(`!document.querySelector('[data-login-input]')`), 'mobile: 正确口令进入');
   log(await pa.waitFor(`document.querySelectorAll('#dashboard-recent-list > *').length >= 0 && !document.querySelector('#storage-alert')?.offsetParent`), 'mobile: 加载完成无错误横幅');
 
+  // 清掉上一轮中断留下的测试数据，避免断言被历史数据干扰
+  const purged = await pa.js(`(async () => {
+    const d = await fetch('/api/all', { credentials: 'same-origin' }).then((r) => r.json());
+    const notes = ['食堂午饭', '家教两小时', '算式记账', '改这一笔'];
+    const titles = ['写期末报告', '还图书馆的书', '交社团费', '买洗衣液'];
+    let n = 0;
+    for (const e of d.expenses || []) {
+      if (notes.some((k) => String(e['备注'] || '').includes(k))) { await fetch('/api/expenses/' + e.id, { method: 'DELETE', credentials: 'same-origin' }); n++; }
+    }
+    for (const t of d.todos || []) {
+      if (titles.includes(String(t['标题'] || '').trim())) { await fetch('/api/todos/' + t.id, { method: 'DELETE', credentials: 'same-origin' }); n++; }
+    }
+    return n;
+  })()`);
+  if (purged) console.log('  (清理上一轮测试数据 ' + purged + ' 条)');
+  await pa.goto(BASE);
+  await pa.waitFor(`!document.querySelector('[data-login-input]')`);
+
   const vw = await pa.js(`({ iw: innerWidth, sw: document.documentElement.scrollWidth, bw: document.body.scrollWidth })`);
   log(vw.sw <= vw.iw + 1 && vw.bw <= vw.iw + 1, 'mobile 390: 无横向滚动', JSON.stringify(vw));
   await pa.shot('02-dashboard-390.png');
@@ -212,7 +230,12 @@ try {
   // 记账页
   await pa.js(`document.querySelector('#mobile-nav [data-target="expenses"]').click()`);
   await pa.waitFor(`document.querySelector('[data-section="expenses"]').classList.contains('active')`);
-  log((await pa.js(`document.querySelector('#month-income-note').textContent`)).includes('本月收入 ¥320'), '记账页: 本月收入提示正确');
+  const monthIncome = await pa.js(`fetch('/api/all', { credentials: 'same-origin' }).then((r) => r.json()).then((d) => {
+    const now = new Date(); const p = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+    return (d.expenses || []).filter((e) => String(e['日期'] || '').startsWith(p) && e['收支'] === '收入').reduce((s, e) => s + Number(e['金额'] || 0), 0);
+  })`);
+  const incomeNote = await pa.js(`document.querySelector('#month-income-note').textContent`);
+  log(incomeNote.includes('本月收入 ¥' + monthIncome), '记账页: 本月收入提示正确', incomeNote + ' / ' + monthIncome);
 
   // 金额算式：15+15 -> 30
   await pa.js(`(() => { const i = document.querySelector('#expense-amount'); i.value = '15+15'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
