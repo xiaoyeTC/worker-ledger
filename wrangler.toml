@@ -1,6 +1,8 @@
 name = "worker-ledger"
 compatibility_date = "2026-12-01"
-pages_build_output_dir = "public"
+# 不加 pages_build_output_dir：让 Cloudflare 面板成为变量/绑定的配置源，
+# 否则面板里这一整块会变成只读。本地开发用 `wrangler pages dev public` 即可。
+# pages_build_output_dir = "public"
 
 # 静态页 + Pages Functions（functions/api/*）一起部署，无需构建步骤。
 

@@ -127,8 +127,9 @@ npx wrangler pages deploy public --project-name worker-ledger --branch main
 > 注意：环境变量在**部署时**注入。在面板里改了 `ACCESS_PASSCODE` 必须重新部署一次才生效，旧部署会继续用旧口令。
 
 > 变量有「文本」和「密钥」两种类型：密钥写进去就不可回读（面板显示「值已加密」），改只能整条覆盖；文本可以随时在面板里看和改。
-> 但 `wrangler pages deploy` 会用 `wrangler.toml` 的 `[vars]` 覆盖项目里的**文本**变量——把口令设成文本又用 wrangler 部署，值会被打回去。
-> 所以公开仓库里建议保持「密钥」类型 + `wrangler pages secret put`；如果确实要文本（方便在面板改），就把值放在部署时临时注入，别提交进仓库。
+> **面板里的变量能不能编辑，取决于 `wrangler.toml` 里有没有 `pages_build_output_dir`**：有这个字段时，Cloudflare 把配置文件当成配置源（官方原话：*can not edit the same fields in the dashboard*），面板那一整块变成只读，而且每次 `wrangler pages deploy` 都会把文件里的 `[vars]` 重新写回去，面板改过的文本值会被打回。
+> 本仓库故意**不写**这个字段：wrangler 部署时会警告 `missing the "pages_build_output_dir" field … Ignoring configuration file for now`，然后忽略该文件——面板因此成为配置源，变量和绑定都能在面板里直接改。`wrangler.toml` 只剩下本地开发和 D1 命令在用。
+> 代价：部署时不再由文件注入变量，口令/密钥要么在面板里维护，要么用 `wrangler pages secret put` 单独推送。
 
 ## API
 
