@@ -1,0 +1,241 @@
+# 打工人小账本
+
+一个跑在 Cloudflare 上的记账小应用：**Cloudflare Pages 托管静态页 + Pages Functions 提供 REST API + D1 存数据**。
+零前端框架、零 CDN、零构建步骤，一个 `wrangler pages deploy` 就能上线，数据只有一份在 D1 里——换设备、换浏览器、无痕窗口打开都是同一本账。
+
+界面是奶油薄荷手账风：桌面侧栏 / 手机底部 Tab、内联 SVG 图标、小猪存钱罐插画、原生 SVG 存款曲线。
+功能上除了常规流水与月度总结，还有「10 秒记账」（每笔支出换算成要打多久工）、自由基金与安全垫、校园预算、校园待办和大学生情景模拟。
+
+![桌面端首页](docs/screenshots/06-dashboard-1440.png)
+
+## 目录
+
+- [特性](#特性)
+- [技术栈](#技术栈)
+- [目录结构](#目录结构)
+- [本地跑起来](#本地跑起来)
+- [部署到 Cloudflare](#部署到-cloudflare)
+- [API](#api)
+- [数据表](#数据表)
+- [鉴权与安全](#鉴权与安全)
+- [测试](#测试)
+- [设计说明](#设计说明)
+- [已知限制](#已知限制)
+- [License](#license)
+
+## 特性
+
+- **一份数据，多端同步**：页面每 7 秒轮询 `GET /api/all`；写入期间、表单聚焦时、标签页隐藏时自动暂停，不会覆盖你正在填的表单。
+- **访问口令 + 会话**：`ACCESS_PASSCODE` 放环境变量，登录后签发 HMAC 签名的 HttpOnly Cookie（30 天）。未授权 API 一律 401，前端弹口令遮罩而不是白屏。
+- **防爆破**：按来源 IP（只存 `sha256(ip|AUTH_SECRET)`）统计失败次数，15 分钟内错 5 次锁 10 分钟，期间口令正确也返回 429。
+- **金额支持算式**：金额框可以直接写 `15+15`、`3×4`、`20÷5`、`(2+3)*4`，边输边显示结果，失焦后落成数字；手写递归下降解析器，不用 `eval`。
+- **主题三态**：浅色（太阳）/ 深色（月亮）/ 自动（跟随系统），选择写回 `settings.theme`，跨设备保持。
+- **失败可见**：读写失败有中文提示和「重试」按钮，不静默丢数据；`localStorage` 只做首帧主题预着色和未提交草稿，不当主存储。
+- **原生实现**：无 React/Vue，无 npm 前端依赖，无 CDN；图标是内联 SVG sprite，曲线是手写 SVG path。
+
+## 技术栈
+
+| 层 | 选型 |
+| --- | --- |
+| 前端 | 单文件 HTML + 原生 JS（IIFE），CSS 变量做主题 |
+| 后端 | Cloudflare Pages Functions（Workers 运行时，ESM） |
+| 数据库 | Cloudflare D1（SQLite），5 张表 |
+| 鉴权 | HMAC-SHA256 签名 Cookie（WebCrypto），无第三方依赖 |
+| 工具链 | wrangler 4 / Node 18+ / Python 3（只在重新生成页面时用） |
+
+```
+浏览器（public/index.html，零依赖原生 JS）
+   │  fetch /api/*（同源，Cookie 会话）
+   ▼
+Pages Functions（functions/api/**，Workers 运行时）
+   │  鉴权中间件 → 参数校验/归一化 → SQL
+   ▼
+D1（expenses / summaries / settings / todos / login_guard）
+```
+
+## 目录结构
+
+```
+.
+├── public/
+│   └── index.html              # 整站（CSS / SVG / JS 全在这一个文件里）
+├── functions/api/              # Pages Functions，文件路径即路由
+│   ├── _middleware.js          # 鉴权：除 /api/login 外全部要会话
+│   ├── _shared.js              # 响应封装、Cookie、HMAC、时间工具
+│   ├── _model.js               # 列定义、字段归一化、校验
+│   ├── all.js                  # GET /api/all 一次拉三张表（轮询用）
+│   ├── login.js / logout.js    # 口令登录、退出
+│   ├── expenses/               # GET/POST /api/expenses，GET/PUT/DELETE /api/expenses/:id
+│   ├── summaries/              # 同上，月度总结
+│   ├── todos/                  # 同上，校园待办
+│   └── settings/               # POST /api/settings 按键 upsert
+├── schema.sql                  # 建表 + 索引
+├── seed.sql                    # 初始数据（示例设置）
+├── migrations/                 # 线上旧库的增量迁移，按序号跑
+├── wrangler.toml               # D1 binding / Pages 配置
+├── scripts/
+│   ├── e2e.mjs                 # CDP 端到端验收（69 项断言）
+│   ├── cleanup-data.sql        # 清空流水/月结/待办，保留设置
+│   └── patch-v*.py             # 页面增量改造脚本（见「设计说明」）
+└── docs/
+    ├── DEPLOY.md               # 从零部署、改口令、绑域名、常见问题
+    └── screenshots/            # 验收截图
+```
+
+## 本地跑起来
+
+前置：Node 18+、一个 Cloudflare 账号（本地开发其实不需要）。
+
+```bash
+npm install                     # 只装 wrangler
+
+cp .dev.vars.example .dev.vars  # 本地口令与签名密钥
+npx wrangler d1 execute worker-ledger-db --local --file=./schema.sql
+npx wrangler d1 execute worker-ledger-db --local --file=./seed.sql
+
+npx wrangler pages dev public --port 8788 --ip 127.0.0.1
+# 打开 http://127.0.0.1:8788 ，口令见 .dev.vars 里的 ACCESS_PASSCODE
+```
+
+`wrangler pages dev` 会把 `functions/` 一起挂起来，所以本地和线上走的是同一套 API。
+数据库落在 `.wrangler/state/`，删掉这个目录就等于重置本地库。
+
+## 部署到 Cloudflare
+
+最短路径（细节和排错见 [`docs/DEPLOY.md`](docs/DEPLOY.md)）：
+
+```bash
+# 1. 建库，把输出的 database_id 填进 wrangler.toml
+npx wrangler d1 create worker-ledger-db
+
+# 2. 建表 + 灌初始数据
+npx wrangler d1 execute worker-ledger-db --remote --file=./schema.sql
+npx wrangler d1 execute worker-ledger-db --remote --file=./seed.sql
+
+# 3. 口令与签名密钥（存成 Pages secret，不要写进仓库）
+npx wrangler pages secret put ACCESS_PASSCODE --project-name worker-ledger
+npx wrangler pages secret put AUTH_SECRET     --project-name worker-ledger
+
+# 4. 建项目并部署
+npx wrangler pages project create worker-ledger --production-branch main
+npx wrangler pages deploy public --project-name worker-ledger --branch main
+```
+
+部署完拿到 `https://<项目名>.pages.dev`。想绑自己的域名，见 `docs/DEPLOY.md` 的「绑定自定义域名」。
+
+> 注意：环境变量在**部署时**注入。在面板里改了 `ACCESS_PASSCODE` 必须重新部署一次才生效，旧部署会继续用旧口令。
+
+## API
+
+所有接口同源，除 `POST /api/login` 外都需要会话 Cookie；未授权返回 `401 {"ok":false,"error":"..."}`。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/all` | 一次返回 `{expenses, summaries, settings, todos, version, serverTime}`，轮询用 |
+| GET | `/api/expenses` | 流水列表 |
+| POST | `/api/expenses` | 新增流水 |
+| PUT / DELETE | `/api/expenses/:id` | 修改 / 删除 |
+| GET / POST | `/api/summaries` | 月度总结列表 / 新增 |
+| PUT / DELETE | `/api/summaries/:id` | 修改 / 删除 |
+| GET / POST | `/api/todos` | 待办列表 / 新增 |
+| PUT / DELETE | `/api/todos/:id` | 修改 / 删除 |
+| GET / POST | `/api/settings` | 设置列表 / 按「设置键」upsert |
+| GET / POST | `/api/login` | 查会话状态 / 用口令换 Cookie |
+| POST | `/api/logout` | 清 Cookie |
+
+字段用中文列名，和数据库一一对应，例如一条流水：
+
+```json
+{
+  "id": "1f0c…",
+  "日期": "2026-12-13",
+  "分类": "吃饭",
+  "金额": 30,
+  "备注": "食堂午饭",
+  "换算工时": 0.85,
+  "支出类型": "弹性",
+  "收支": "支出"
+}
+```
+
+## 数据表
+
+| 表 | 关键列 |
+| --- | --- |
+| `expenses` | 日期 / 分类 / 金额 / 备注 / 换算工时 / 支出类型 / 收支 |
+| `summaries` | 月份 / 收入 / 支出 / 结余 / 固定支出 / 弹性支出 |
+| `settings` | 设置键（唯一）/ 设置值 / 更新时间 |
+| `todos` | 标题 / 周期 / 备注 / 开始 / 截止 / 完成于 |
+| `login_guard` | 键（`sha256(ip\|AUTH_SECRET)` 前 16 字节 hex）/ 失败次数 / 更新时间 / 锁定到 |
+
+每张业务表都带 `id`（`crypto.randomUUID()`）与 `updated_at`；`settings` 以「设置键」为主键。
+索引见 `schema.sql`，`login_guard` 的清理在登录成功与失败计数时顺带做。
+
+## 鉴权与安全
+
+- 口令只存在 Pages secret（`ACCESS_PASSCODE`），比较时用常量时间比较，错误响应延迟 400ms 抹平时序差异。
+- 会话 token = `v1.<过期秒>.<HMAC-SHA256>`，签名密钥是 `AUTH_SECRET`，服务端校验，客户端无法伪造；Cookie 是 `HttpOnly; SameSite=Lax; Secure`（HTTPS 下）。
+- 改 `ACCESS_PASSCODE` 不会踢掉已登录的浏览器；要让所有旧会话立刻失效，换 `AUTH_SECRET`。
+- 数据库里不存明文 IP，`login_guard` 只存哈希。
+- 前端 `localStorage` 只放两样东西：主题偏好（首帧预着色，防止深色闪白）和未提交的表单草稿。业务数据永远以 D1 为准。
+
+## 测试
+
+`scripts/e2e.mjs` 用 CDP 直接驱动本机 Edge/Chrome，覆盖 69 项断言：401 → 口令遮罩 → 错误口令中文提示 → 登录 → 记收入/支出 → 金额算式 → 待办增删改查与分组 → 换独立 profile（等同无痕）看到同一份数据 → 修改 → 轮询同步 → 删除 → 390px 与 1440px 无横向滚动 → 逐元素越界扫描 → 主题三态 → 控制台无报错。
+
+```bash
+# 本地
+BASE=http://127.0.0.1:8788/ PASSCODE=dev-passcode node scripts/e2e.mjs
+
+# 生产
+BASE=https://your-domain.example/ PASSCODE=... node scripts/e2e.mjs
+```
+
+跑之前建议先清库（有些断言依赖「干净账本」）：
+
+```bash
+npx wrangler d1 execute worker-ledger-db --local --file=./scripts/cleanup-data.sql
+```
+
+脚本会启动两个浏览器 profile（`.e2e-profile-a` / `.e2e-profile-b`），截图落在 `docs/screenshots/`。
+默认找 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`，其他系统改脚本里的 `EDGE` 常量即可。
+
+## 设计说明
+
+### 数据层替换
+
+页面原本依赖宿主注入的 `window.__SMART_PAGE__.database`（`query` / `addRecord` / `updateRecord` / `deleteRecord` / `onUpdated`）。
+改造时把这层换成薄的 `apiJson` 适配层，其余（`mapExpense` / `mapSummary` / `runWrite` / `writeOneSetting` 的调用点与重试语义）保持原样：
+
+| 原 SDK | 现在 |
+| --- | --- |
+| `db.query(...)` | `fetch('/api/all')` + 本地按表拆分 |
+| `db.addRecord / updateRecord / deleteRecord` | `POST/PUT/DELETE /api/{表}` |
+| `db.onUpdated` | 7 秒轮询 + 数据签名比对（`syncTimer` / `busyCount` 防抖） |
+| `runWrite` 失败重试 | 保留：失败给中文提示 + 「重试」按钮，点了重放同一个写操作 |
+
+### 页面生成链
+
+`public/index.html` 是从一份原始设计稿按锚点增量生成的，改造脚本可追溯、可重复执行：
+
+```bash
+python scripts/build-page.py      # 原始设计稿 → public/index.html（数据层换成 /api）
+python scripts/patch-v2.py        # + 收入流水 / 校园待办
+python scripts/patch-v3.py        # + 待办日期范围 / 分组 / 侧栏顺序
+python scripts/patch-v4.py        # + 主题三态与深色配色
+python scripts/patch-v5.py        # + 金额算式
+```
+
+原始设计稿不随仓库分发（属个人设计稿），所以这几个脚本要配 `SOURCE_HTML` 环境变量指到你的副本才能跑；
+日常改样式或加功能，直接改 `public/index.html`，或者照 `patch-*.py` 的写法新加一个增量脚本——每个脚本都会校验锚点唯一，对不上就整体失败，不会改出半个页面。
+
+## 已知限制
+
+- 同步是 7 秒轮询，不是实时推送；同一秒内两边同时改同一条记录时，后写入的覆盖先写入的（没有冲突合并）。
+- 口令是单用户模式，没有多账号、没有按用户隔离数据。
+- 移动端弹 toast 时偶尔会挡住表单底部的保存按钮（约 2 秒后自动消失）。
+- 金额算式只接在记账金额框上；校园预算与月度总结的金额框还是纯数字输入。
+
+## License
+
+[MIT](LICENSE)

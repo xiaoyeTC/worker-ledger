@@ -1,0 +1,27 @@
+{
+  "name": "worker-ledger",
+  "version": "1.0.0",
+  "private": true,
+  "description": "打工人小账本 · Cloudflare Pages + D1 记账应用",
+  "type": "module",
+  "scripts": {
+    "seed": "node scripts/import-csv.mjs",
+    "build:page": "python scripts/build-page.py",
+    "db:local": "wrangler d1 execute worker-ledger-db --local --file=./schema.sql",
+    "db:remote": "wrangler d1 execute worker-ledger-db --remote --file=./schema.sql",
+    "seed:local": "wrangler d1 execute worker-ledger-db --local --file=./seed.sql",
+    "seed:remote": "wrangler d1 execute worker-ledger-db --remote --file=./seed.sql",
+    "dev": "wrangler pages dev public --port 8788 --ip 127.0.0.1",
+    "deploy": "wrangler pages deploy public --project-name worker-ledger --branch main",
+    "e2e": "node scripts/e2e.mjs",
+    "clean:local": "wrangler d1 execute worker-ledger-db --local --file=./scripts/cleanup-data.sql",
+    "clean:remote": "wrangler d1 execute worker-ledger-db --remote --file=./scripts/cleanup-data.sql"
+  },
+  "devDependencies": {
+    "wrangler": "^4.173.1"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  }
+}
