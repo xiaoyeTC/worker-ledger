@@ -182,6 +182,8 @@ npx wrangler pages deploy public --project-name worker-ledger --branch main
 
 ## 测试
 
+> ⚠️ `scripts/cleanup-data.sql` 会清空三张业务表，**只用于本地开发库**（`--local`）。生产库是真实账本，任何时候都不要对 `--remote` 跑它；误删只能用 `wrangler d1 time-travel restore` 回滚。生产验收请让 e2e 自己按标记删除测试数据。
+
 `scripts/e2e.mjs` 用 CDP 直接驱动本机 Edge/Chrome，覆盖 79 项断言：401 → 口令遮罩 → 错误口令中文提示 → 登录 → 记收入/支出 → 金额算式 → 待办增删改查与分组 → 换独立 profile（等同无痕）看到同一份数据 → 修改 → 轮询同步 → 删除 → 390px 与 1440px 无横向滚动 → 逐元素越界扫描 → 主题三态 → 皮肤切换与写回 → 切回奶油薄荷后侧栏仍在 → 删除二次确认 → 首页文案轮换 → 控制台无报错。
 
 ```bash
