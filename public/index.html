@@ -1448,7 +1448,7 @@
       var card = el('div');
       card.style.cssText = 'width:100%;max-width:360px;background:#fffdf7;color:#163b3d;border-radius:22px;padding:26px 24px;box-shadow:0 18px 48px rgba(22,59,61,.28);';
 
-      var title = el('div', '', '打工人小账本');
+      var title = el('div', '', window.__APP_NAME__ || '打工人小账本');
       title.style.cssText = 'font-size:20px;font-weight:700;margin-bottom:6px;';
       var hint = el('div', '', '这是私人账本，输入访问口令后继续。');
       hint.style.cssText = 'font-size:13px;color:#6b8b86;line-height:1.6;margin-bottom:16px;';
@@ -2180,7 +2180,7 @@
       $$('.page-section').forEach(function (s) { s.classList.toggle('active', s.dataset.section === name); });
       $$('[data-target]').forEach(function (b) { b.classList.toggle('active', b.dataset.target === name); });
       $('#page-title').textContent = PAGE_NAMES[name];
-      document.title = PAGE_NAMES[name] + ' | 打工人小账本';
+      document.title = PAGE_NAMES[name] + ' | ' + (window.__APP_NAME__ || '打工人小账本');
       window.scrollTo({ top: 0, behavior: 'auto' });
       requestAnimationFrame(fitKpi);
     }
@@ -2739,5 +2739,26 @@
   })();
   </script>
 
+
+<script>
+/* v15: app name from APP_NAME */
+(function () {
+  var DEFAULT = '打工人小账本';
+  window.__APP_NAME__ = DEFAULT;
+  function paint(name) {
+    if (!name) return;
+    window.__APP_NAME__ = name;
+    var h1 = document.querySelector('.brand h1');
+    if (h1) h1.textContent = name;
+    var t = document.title || '';
+    if (t.indexOf(DEFAULT) >= 0) document.title = t.split(DEFAULT).join(name);
+  }
+  window.__paintAppName = paint;
+  fetch('/api/meta', { credentials: 'same-origin', cache: 'no-store' })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (d) { if (d && d.appName) paint(d.appName); })
+    .catch(function () {});
+})();
+</script>
 </body>
 </html>

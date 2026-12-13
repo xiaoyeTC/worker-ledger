@@ -210,6 +210,14 @@ try {
   await pa.goto(BASE);
   await pa.waitFor(`!document.querySelector('[data-login-input]')`);
 
+  // 站点名称来自公开接口 /api/meta（环境变量 APP_NAME），侧栏标题应当跟它一致。
+  const brand = await pa.js(`(async () => {
+    const meta = await fetch('/api/meta', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+    const h1 = document.querySelector('.brand h1');
+    return { name: meta && meta.appName, h1: h1 ? h1.textContent.trim() : null, title: document.title };
+  })()`);
+  log(!!brand.name && brand.h1 === brand.name, '站点名称: 侧栏标题来自 /api/meta', JSON.stringify(brand));
+
   const vw = await pa.js(`({ iw: innerWidth, sw: document.documentElement.scrollWidth, bw: document.body.scrollWidth })`);
   log(vw.sw <= vw.iw + 1 && vw.bw <= vw.iw + 1, 'mobile 390: 无横向滚动', JSON.stringify(vw));
   await pa.shot('02-dashboard-390.png');
@@ -331,7 +339,13 @@ try {
   // 勾选今天的任务 → 沉到「已完成」
   await pa.js(`(${cardOf('还图书馆的书')}).querySelector('.todo-check').click()`);
   log(await pa.waitFor(`(${cardOf('还图书馆的书')}).classList.contains('done')`), '待办: 打勾后变已完成');
-  log(await pa.waitFor(`document.querySelector('#todo-count').textContent.includes('已完成 1 件')`), '待办: 计数包含已完成', await pa.js(`document.querySelector('#todo-count').textContent`));
+  // 计数文案里的「已完成 N 件」应当等于列表里 .done 卡片的数量（不写死数字，库里可能有用户的真实待办）。
+  const counts = await pa.js(`(() => {
+    const txt = document.querySelector('#todo-count').textContent;
+    const m = txt.match(/还剩\\s*(\\d+)\\s*件[^0-9]*今天\\s*(\\d+)\\s*件[^0-9]*已完成\\s*(\\d+)\\s*件/);
+    return { txt: txt, nums: m ? m.slice(1).map(Number) : null, done: document.querySelectorAll('#todo-list .todo-item.done').length };
+  })()`);
+  log(!!counts.nums && counts.nums[2] === counts.done && counts.nums[2] >= 1, '待办: 计数包含已完成', JSON.stringify(counts));
   log((await pa.js(`[...document.querySelectorAll('#todo-list .todo-group-title')].map((x) => x.textContent).join(',')`)).includes('已完成'), '待办: 已完成单独分组');
   await pa.shot('04b-todos-done-390.png');
 

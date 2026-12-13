@@ -66,6 +66,7 @@ npx wrangler pages project create worker-ledger --production-branch main
 ```bash
 # 访问口令：自己定，登录时输入
 printf 'xiaozhubao-2026' | npx wrangler pages secret put ACCESS_PASSCODE --project-name worker-ledger
+# 站点名称（可选）：面板里加 APP_NAME，改完重新部署即可，页面侧栏 / 标签页 / 登录卡片都跟着变
 
 # 会话签名密钥：32 字节随机值，泄漏后需立即更换（会让所有已登录会话失效）
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))" \

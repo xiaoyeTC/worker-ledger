@@ -133,11 +133,12 @@ npx wrangler pages deploy public --project-name worker-ledger --branch main
 
 ## API
 
-所有接口同源，除 `POST /api/login` 外都需要会话 Cookie；未授权返回 `401 {"ok":false,"error":"..."}`。
+所有接口同源，除 `POST /api/login`、`POST /api/logout`、`GET /api/meta` 外都需要会话 Cookie；未授权返回 `401 {"ok":false,"error":"..."}`。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/all` | 一次返回 `{expenses, summaries, settings, todos, version, serverTime}`，轮询用 |
+| GET | `/api/meta` | 公开接口，返回 `{appName}`（取自环境变量 `APP_NAME`），登录页也要用 |
 | GET | `/api/expenses` | 流水列表 |
 | POST | `/api/expenses` | 新增流水 |
 | PUT / DELETE | `/api/expenses/:id` | 修改 / 删除 |
@@ -258,6 +259,7 @@ python scripts/patch-v11.py       # 修复切回奶油薄荷后侧栏被搬空
 python scripts/patch-v12.py       # + 顶部导航排版（7 项不再被裁、去掉多余虚线）
 python scripts/patch-v13.py       # + 顶部导航居中分布（放不下时自动退回左对齐）
 python scripts/patch-v14.py       # 健壮性修复（收入不再算弹性支出 / 设置失败重试 / 轮询丢快照 / 草稿分表单）
+python scripts/patch-v15.py       # 站点名称改由环境变量 APP_NAME 驱动（/api/meta）
 ```
 
 原始设计稿不随仓库分发（属个人设计稿），所以这几个脚本要配 `SOURCE_HTML` 环境变量指到你的副本才能跑；

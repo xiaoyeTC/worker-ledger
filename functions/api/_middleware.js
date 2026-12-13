@@ -1,11 +1,11 @@
 /**
  * /api/* 统一鉴权闸门。
- * 放行：/api/login（登录/会话查询）、/api/logout（退出）。
+ * 放行：/api/login（登录/会话查询）、/api/logout（退出）、/api/meta（站点名称）。
  * 其余接口未授权一律 401 JSON，前端据此弹出「输入访问口令」。
  */
 import { fail, envReady, isAuthorized } from './_shared.js';
 
-const OPEN_PATHS = new Set(['/api/login', '/api/logout']);
+const OPEN_PATHS = new Set(['/api/login', '/api/logout', '/api/meta']);
 
 export async function onRequest(context) {
   const { request, env, next } = context;
