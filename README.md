@@ -30,6 +30,7 @@
 - **防爆破**：按来源 IP（只存 `sha256(ip|AUTH_SECRET)`）统计失败次数，15 分钟内错 5 次锁 10 分钟，期间口令正确也返回 429。
 - **金额支持算式**：金额框可以直接写 `15+15`、`3×4`、`20÷5`、`(2+3)*4`，边输边显示结果，失焦后落成数字；手写递归下降解析器，不用 `eval`。
 - **主题三态**：浅色（太阳）/ 深色（月亮）/ 自动（跟随系统），选择写回 `settings.theme`，跨设备保持。
+- **三套皮肤**：奶油薄荷（原版手账）/ 暖纸（首富的记账本）/ 拾光（大学生活手记），和主题放在同一个菜单里，选择写回 `settings.skin`；每套皮肤各有浅色与深色两版，共 6 种外观。
 - **失败可见**：读写失败有中文提示和「重试」按钮，不静默丢数据；`localStorage` 只做首帧主题预着色和未提交草稿，不当主存储。
 - **原生实现**：无 React/Vue，无 npm 前端依赖，无 CDN；图标是内联 SVG sprite，曲线是手写 SVG path。
 
@@ -74,7 +75,7 @@ D1（expenses / summaries / settings / todos / login_guard）
 ├── migrations/                 # 线上旧库的增量迁移，按序号跑
 ├── wrangler.toml               # D1 binding / Pages 配置
 ├── scripts/
-│   ├── e2e.mjs                 # CDP 端到端验收（69 项断言）
+│   ├── e2e.mjs                 # CDP 端到端验收（75 项断言）
 │   ├── cleanup-data.sql        # 清空流水/月结/待办，保留设置
 │   └── patch-v*.py             # 页面增量改造脚本（见「设计说明」）
 └── docs/
@@ -164,7 +165,7 @@ npx wrangler pages deploy public --project-name worker-ledger --branch main
 | --- | --- |
 | `expenses` | 日期 / 分类 / 金额 / 备注 / 换算工时 / 支出类型 / 收支 |
 | `summaries` | 月份 / 收入 / 支出 / 结余 / 固定支出 / 弹性支出 |
-| `settings` | 设置键（唯一）/ 设置值 / 更新时间 |
+| `settings` | 设置键（唯一）/ 设置值 / 更新时间（`theme` = light/dark/auto，`skin` = mint/paper/journal） |
 | `todos` | 标题 / 周期 / 备注 / 开始 / 截止 / 完成于 |
 | `login_guard` | 键（`sha256(ip + AUTH_SECRET)` 前 16 字节 hex）/ 失败次数 / 更新时间 / 锁定到 |
 
@@ -181,7 +182,7 @@ npx wrangler pages deploy public --project-name worker-ledger --branch main
 
 ## 测试
 
-`scripts/e2e.mjs` 用 CDP 直接驱动本机 Edge/Chrome，覆盖 69 项断言：401 → 口令遮罩 → 错误口令中文提示 → 登录 → 记收入/支出 → 金额算式 → 待办增删改查与分组 → 换独立 profile（等同无痕）看到同一份数据 → 修改 → 轮询同步 → 删除 → 390px 与 1440px 无横向滚动 → 逐元素越界扫描 → 主题三态 → 控制台无报错。
+`scripts/e2e.mjs` 用 CDP 直接驱动本机 Edge/Chrome，覆盖 75 项断言：401 → 口令遮罩 → 错误口令中文提示 → 登录 → 记收入/支出 → 金额算式 → 待办增删改查与分组 → 换独立 profile（等同无痕）看到同一份数据 → 修改 → 轮询同步 → 删除 → 390px 与 1440px 无横向滚动 → 逐元素越界扫描 → 主题三态 → 皮肤切换与写回 → 控制台无报错。
 
 ```bash
 # 本地
@@ -214,6 +215,16 @@ npx wrangler d1 execute worker-ledger-db --local --file=./scripts/cleanup-data.s
 | `db.onUpdated` | 7 秒轮询 + 数据签名比对（`syncTimer` / `busyCount` 防抖） |
 | `runWrite` 失败重试 | 保留：失败给中文提示 + 「重试」按钮，点了重放同一个写操作 |
 
+### 皮肤系统
+
+皮肤只换「颜色 + 圆角 + 数字字体 + 背景纹理」，不动 DOM 结构和布局，所以三套皮肤共用一套模板：
+
+- `html` 上两个属性：`data-theme`（light / dark）与 `data-skin`（mint / paper / journal），组合成 6 种外观。
+- 每套皮肤在 `html[data-theme="…"][data-skin="…"]` 下覆写全部 28 个 CSS token（`--paper` / `--ink` / `--positive` / `--brand` / `--line` / `--radius` …），选择器权重高于 `:root` 与 `html[data-theme="dark"]`。
+- 主题菜单里分成「主题」和「皮肤」两组，选项写回 `settings.theme` / `settings.skin`，另一台设备打开自动跟随。
+- 首帧预着色脚本从 `localStorage['ledger.theme']` / `['ledger.skin']` 读上次的选择，先上色再渲染，避免刷新时闪一下白。
+- 设计来源：奶油薄荷是原版手账风；暖纸取自「首富的记账本」（米白纸面 + 横线 + 橄榄绿 + DIN 数字）；拾光取自「拾光集·大学生活手记」（蓝绿渐变 + 白色卡片 + 22px 圆角）。
+
 ### 页面生成链
 
 `public/index.html` 是从一份原始设计稿按锚点增量生成的，改造脚本可追溯、可重复执行：
@@ -225,6 +236,7 @@ python scripts/patch-v3.py        # + 待办日期范围 / 分组 / 侧栏顺序
 python scripts/patch-v4.py        # + 主题三态与深色配色
 python scripts/patch-v5.py        # + 金额算式
 python scripts/patch-v6.py        # + 「最近 N 笔」标题跟真实条数走
+python scripts/patch-v7.py        # + 三套皮肤（奶油薄荷 / 暖纸 / 拾光）
 ```
 
 原始设计稿不随仓库分发（属个人设计稿），所以这几个脚本要配 `SOURCE_HTML` 环境变量指到你的副本才能跑；

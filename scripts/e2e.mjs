@@ -370,7 +370,7 @@ try {
   log((await pa.js(themeState)).icon === '#icon-sun', '主题: 浅色时图标是太阳');
   await pa.js(`document.querySelector('#theme-button-mobile').click()`);
   await pa.waitFor(`!!document.querySelector('.theme-menu')`);
-  log((await pa.js(`document.querySelectorAll('.theme-menu-item').length`)) === 3, '主题: 菜单有三个选项');
+  log((await pa.js(`document.querySelectorAll('.theme-menu-item[data-mode]').length`)) === 3, '主题: 菜单有三个选项');
   await pa.shot('09a-theme-menu-390.png');
   await pa.js(`document.querySelector('.theme-menu-item[data-mode="dark"]').click()`);
   await sleep(400);
@@ -395,6 +395,49 @@ try {
   log(ts.theme === 'light' && ts.mode === 'light' && ts.icon === '#icon-sun' && ts.label === '浅色', '主题: 切回浅色（太阳）', JSON.stringify(ts));
   await sleep(900);
   log((await pa.js(`document.querySelector('#theme-button-mobile').getAttribute('title') || ''`)).includes('浅色'), '主题: 按钮提示同步');
+
+  // 皮肤
+  await pa.js(`document.querySelector('#theme-button-mobile').click()`);
+  await pa.waitFor(`!!document.querySelector('.theme-menu')`);
+  log((await pa.js(`document.querySelectorAll('.skin-menu-item').length`)) === 3, '皮肤: 菜单有三个皮肤');
+  const skinVar = `getComputedStyle(document.documentElement).getPropertyValue('--paper').trim()`;
+  await pa.js(`document.querySelector('.skin-menu-item[data-skin-key="paper"]').click()`);
+  await sleep(500);
+  log((await pa.js(`document.documentElement.dataset.skin`)) === 'paper', '皮肤: 切到暖纸');
+  const paperVar = await pa.js(skinVar);
+  log(paperVar === '#f4f3ee', '皮肤: 暖纸配色生效', paperVar);
+  await pa.viewport(1440, 900);
+  await pa.js(`scrollTo(0, 0)`);
+  await sleep(300);
+  await pa.shot('09e-skin-paper-1440.png');
+  await sleep(800);
+  await pa.js(`document.querySelector('#theme-button').click()`);
+  await pa.waitFor(`!!document.querySelector('.skin-menu-item[data-skin-key="journal"]')`);
+  await pa.js(`document.querySelector('.skin-menu-item[data-skin-key="journal"]').click()`);
+  await sleep(500);
+  log((await pa.js(`document.documentElement.dataset.skin`)) === 'journal', '皮肤: 切到拾光');
+  const journalVar = await pa.js(skinVar);
+  log(journalVar === '#f7f9fc', '皮肤: 拾光配色生效', journalVar);
+  await pa.js(`scrollTo(0, 0)`);
+  await sleep(300);
+  await pa.shot('09f-skin-journal-1440.png');
+  let savedSkin = '';
+  for (let i = 0; i < 16; i++) {
+    savedSkin = await pa.js(`fetch('/api/all', { credentials: 'same-origin' }).then(r => r.json()).then(d => (d.settings || []).filter(s => s['设置键'] === 'skin').map(s => s['设置值'])[0] || '')`);
+    if (savedSkin === 'journal') break;
+    await sleep(500);
+  }
+  log(savedSkin === 'journal', '皮肤: 写回线上设置', savedSkin);
+  await pa.send('Page.reload', {});
+  await sleep(1500);
+  log((await pa.js(`document.documentElement.dataset.skin`)) === 'journal', '皮肤: 刷新后保持');
+  await sleep(600);
+  await pa.js(`document.querySelector('#theme-button').click()`);
+  await pa.waitFor(`!!document.querySelector('.skin-menu-item[data-skin-key="mint"]')`);
+  await pa.js(`document.querySelector('.skin-menu-item[data-skin-key="mint"]').click()`);
+  await sleep(400);
+  log((await pa.js(`document.documentElement.dataset.skin`)) === 'mint', '皮肤: 切回奶油薄荷');
+  await pa.shot('09g-skin-menu-1440.png');
   await pa.viewport(1440, 900);
   await pa.js(`document.querySelector('#theme-button-mobile').click()`);
   await pa.waitFor(`!!document.querySelector('.theme-menu')`);
