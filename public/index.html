@@ -1580,6 +1580,9 @@
       $('#dashboard-freedom-note').textContent = f.target > 0 ? '已攒 ' + money(f.saved) + '，还差 ' + money(Math.max(0, f.target - f.saved)) : '还没设目标，去「自由基金」写一个吧';
       $('#dashboard-reason').textContent = f.reason || '还没写下想攒这笔钱的理由。';
       var recent = state.expenses.slice().sort(function (a, c) { return a.date < c.date ? 1 : a.date > c.date ? -1 : 0; }).slice(0, 4);
+      /* v6: recent count —— 标题跟着实际条数走，空账本不说「最近 4 笔」 */
+      var recentTitle = $('#dashboard-recent-title span');
+      if (recentTitle) { recentTitle.textContent = recent.length ? '最近 ' + recent.length + ' 笔' : '最近记录'; }
       var box = $('#dashboard-recent-list'); box.replaceChildren();
       if (!recent.length) { box.appendChild(emptyState('还没有记录，右边记第一笔吧')); return; }
       recent.forEach(function (it) {

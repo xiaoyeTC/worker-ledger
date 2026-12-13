@@ -224,6 +224,7 @@ python scripts/patch-v2.py        # + 收入流水 / 校园待办
 python scripts/patch-v3.py        # + 待办日期范围 / 分组 / 侧栏顺序
 python scripts/patch-v4.py        # + 主题三态与深色配色
 python scripts/patch-v5.py        # + 金额算式
+python scripts/patch-v6.py        # + 「最近 N 笔」标题跟真实条数走
 ```
 
 原始设计稿不随仓库分发（属个人设计稿），所以这几个脚本要配 `SOURCE_HTML` 环境变量指到你的副本才能跑；
