@@ -16,3 +16,6 @@ node_modules/
 .v3.html
 *.bak.html
 .e2e-*.log
+
+# Windows 保留名，某些工具会误建
+/CON

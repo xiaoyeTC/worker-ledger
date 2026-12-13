@@ -63,7 +63,7 @@ D1（expenses / summaries / settings / todos / login_guard）
 │   ├── _middleware.js          # 鉴权：除 /api/login 外全部要会话
 │   ├── _shared.js              # 响应封装、Cookie、HMAC、时间工具
 │   ├── _model.js               # 列定义、字段归一化、校验
-│   ├── all.js                  # GET /api/all 一次拉三张表（轮询用）
+│   ├── all.js                  # GET /api/all 一次拉四张表（轮询用）
 │   ├── login.js / logout.js    # 口令登录、退出
 │   ├── expenses/               # GET/POST /api/expenses，GET/PUT/DELETE /api/expenses/:id
 │   ├── summaries/              # 同上，月度总结
@@ -166,7 +166,7 @@ npx wrangler pages deploy public --project-name worker-ledger --branch main
 | `summaries` | 月份 / 收入 / 支出 / 结余 / 固定支出 / 弹性支出 |
 | `settings` | 设置键（唯一）/ 设置值 / 更新时间 |
 | `todos` | 标题 / 周期 / 备注 / 开始 / 截止 / 完成于 |
-| `login_guard` | 键（`sha256(ip\|AUTH_SECRET)` 前 16 字节 hex）/ 失败次数 / 更新时间 / 锁定到 |
+| `login_guard` | 键（`sha256(ip + AUTH_SECRET)` 前 16 字节 hex）/ 失败次数 / 更新时间 / 锁定到 |
 
 每张业务表都带 `id`（`crypto.randomUUID()`）与 `updated_at`；`settings` 以「设置键」为主键。
 索引见 `schema.sql`，`login_guard` 的清理在登录成功与失败计数时顺带做。
