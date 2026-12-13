@@ -75,7 +75,7 @@ D1（expenses / summaries / settings / todos / login_guard）
 ├── migrations/                 # 线上旧库的增量迁移，按序号跑
 ├── wrangler.toml               # D1 binding / Pages 配置
 ├── scripts/
-│   ├── e2e.mjs                 # CDP 端到端验收（75 项断言）
+│   ├── e2e.mjs                 # CDP 端到端验收（79 项断言）
 │   ├── cleanup-data.sql        # 清空流水/月结/待办，保留设置
 │   └── patch-v*.py             # 页面增量改造脚本（见「设计说明」）
 └── docs/
@@ -182,7 +182,7 @@ npx wrangler pages deploy public --project-name worker-ledger --branch main
 
 ## 测试
 
-`scripts/e2e.mjs` 用 CDP 直接驱动本机 Edge/Chrome，覆盖 75 项断言：401 → 口令遮罩 → 错误口令中文提示 → 登录 → 记收入/支出 → 金额算式 → 待办增删改查与分组 → 换独立 profile（等同无痕）看到同一份数据 → 修改 → 轮询同步 → 删除 → 390px 与 1440px 无横向滚动 → 逐元素越界扫描 → 主题三态 → 皮肤切换与写回 → 控制台无报错。
+`scripts/e2e.mjs` 用 CDP 直接驱动本机 Edge/Chrome，覆盖 79 项断言：401 → 口令遮罩 → 错误口令中文提示 → 登录 → 记收入/支出 → 金额算式 → 待办增删改查与分组 → 换独立 profile（等同无痕）看到同一份数据 → 修改 → 轮询同步 → 删除 → 390px 与 1440px 无横向滚动 → 逐元素越界扫描 → 主题三态 → 皮肤切换与写回 → 切回奶油薄荷后侧栏仍在 → 删除二次确认 → 首页文案轮换 → 控制台无报错。
 
 ```bash
 # 本地
@@ -242,6 +242,8 @@ python scripts/patch-v6.py        # + 「最近 N 笔」标题跟真实条数走
 python scripts/patch-v7.py        # + 三套皮肤（奶油薄荷 / 暖纸 / 拾光）
 python scripts/patch-v8.py        # + 皮肤外观增强（白卡 / 胶囊导航 / 渐变顶栏）
 python scripts/patch-v9.py        # + 版式模板（暖纸/拾光切成顶部导航）
+python scripts/patch-v10.py       # + 记账删除二次确认、首页一句话轮换
+python scripts/patch-v11.py       # 修复切回奶油薄荷后侧栏被搬空
 ```
 
 原始设计稿不随仓库分发（属个人设计稿），所以这几个脚本要配 `SOURCE_HTML` 环境变量指到你的副本才能跑；

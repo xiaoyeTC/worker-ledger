@@ -202,6 +202,7 @@ try {
   const a1 = await audit(pa, '首页 390');
   log(a1.nav.length === 7 && Math.min(...a1.nav) >= 40, '首页 390: 底部 7 个 Tab 都可点', JSON.stringify(a1.nav));
   log(a1.seg.every((x) => x.kids.every((k) => k >= 40) && x.kids.length === 2), '首页 390: 支出/收入按钮不挤压', JSON.stringify(a1.seg[0]));
+  const heroQuote1 = await pa.js(`document.querySelector('#hero-quote').textContent.trim()`);
 
   // record an income
   await pa.js(`(() => {
@@ -327,6 +328,12 @@ try {
   log(await pa.js(`!!${cardOf('还图书馆的书')}`), '待办: 首次点击不会立刻删除');
   await pa.js(`(${cardOf('还图书馆的书')}).querySelector('.todo-actions .danger').click()`);
   log(await pa.waitFor(`!${cardOf('还图书馆的书')}`), '待办: 二次确认后删除成功');
+  let heroQuote2 = heroQuote1;
+  for (let i = 0; i < 32 && heroQuote2 === heroQuote1; i++) {
+    await sleep(400);
+    heroQuote2 = await pa.js(`document.querySelector('#hero-quote').textContent.trim()`);
+  }
+  log(!!heroQuote1 && !!heroQuote2 && heroQuote1 !== heroQuote2, '首页: 一句话文案自动轮换', heroQuote1.slice(0, 10) + ' → ' + heroQuote2.slice(0, 10));
 
   // 编辑：改日期范围
   await pa.js(`(${cardOf('写期末报告')}).querySelector('.todo-actions .secondary').click()`);
@@ -374,7 +381,12 @@ try {
 
   // ---- delete in A ----
   await pa.js(`(() => { const c = [...document.querySelectorAll('#expense-list .record-card')].find((x) => x.textContent.includes('食堂午饭（改）')); c.querySelector('.record-actions .danger').click(); })()`);
-  log(await pa.waitFor(`!document.querySelector('#expense-list').textContent.includes('食堂午饭（改）')`), '删除: 列表中已消失');
+  await sleep(200);
+  const delArmed = await pa.js(`(() => { const c = [...document.querySelectorAll('#expense-list .record-card')].find((x) => x.textContent.includes('食堂午饭（改）')); return c ? c.querySelector('.record-actions .danger').textContent.trim() : 'gone'; })()`);
+  log(delArmed === '确认删除', '删除: 第一次点击只变「确认删除」', delArmed);
+  log(await pa.js(`document.querySelector('#expense-list').textContent.includes('食堂午饭（改）')`), '删除: 首次点击不会立刻删掉');
+  await pa.js(`(() => { const c = [...document.querySelectorAll('#expense-list .record-card')].find((x) => x.textContent.includes('食堂午饭（改）')); c.querySelector('.record-actions .danger').click(); })()`);
+  log(await pa.waitFor(`!document.querySelector('#expense-list').textContent.includes('食堂午饭（改）')`), '删除: 二次确认后列表中消失');
   await pb.goto(BASE);
   await pb.js(login);
   await pb.waitFor(`!document.querySelector('[data-login-input]')`);
@@ -460,6 +472,7 @@ try {
   await pa.js(`document.querySelector('.skin-menu-item[data-skin-key="mint"]').click()`);
   await sleep(400);
   log((await pa.js(`document.documentElement.dataset.skin`)) === 'mint', '皮肤: 切回奶油薄荷');
+  log((await pa.js(`document.querySelectorAll('.sidebar #desktop-nav button').length`)) >= 7, '皮肤: 切回后侧栏导航仍在（不会被搬空）');
   await pa.shot('09g-skin-menu-1440.png');
   await pa.viewport(1440, 900);
   await pa.js(`document.querySelector('#theme-button-mobile').click()`);

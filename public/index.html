@@ -397,6 +397,10 @@
     .form-hint { margin: -4px 0 0; padding: 10px 12px; border-left: 3px solid var(--sun); color: var(--muted); background: color-mix(in srgb, var(--sun-pale) 62%, transparent); }
     .hero-heading { align-items: center; padding: 4px 0 8px; }
     .hero-copy { max-width: 650px; }
+    .hero-copy p { min-height: 1.75em; }
+    #hero-quote { display: inline-block; transition: opacity .45s ease, transform .45s ease; }
+    #hero-quote.quote-out { opacity: 0; transform: translateY(-4px); }
+    @media (prefers-reduced-motion: reduce) { #hero-quote { transition: none; } }
     .hero-illustration { flex: 0 0 auto; width: clamp(150px, 20vw, 238px); color: var(--ink-deep); filter: drop-shadow(0 9px 0 rgba(22, 59, 61, 0.05)); }
     .hero-illustration svg { display: block; width: 100%; height: auto; }
     .recent-section { margin-top: 16px; padding: 20px; border: 1px dashed var(--line-strong); border-radius: var(--radius); background: color-mix(in srgb, var(--surface-raised) 72%, transparent); }
@@ -1080,7 +1084,7 @@
 
         <section data-page-node-id="i20XzvfHiJvL7WVIJNtBvk" aria-labelledby="dashboard-title" class="page-section active" data-section="dashboard">
           <div data-page-node-id="7Dx2GQtKnXlNB2FlR1HYbz" class="hero-heading">
-            <div data-page-node-id="6W0tEEBKQAa1j3JPi104Fr" class="hero-copy"><h2 data-page-node-id="XNMEne5B1jkvnPa0upJB4G" id="dashboard-title"><!--pnid:v0PiXOGrhe2IKoeVk1lL1S-->今天也要花得明白</h2><p data-page-node-id="o3szNeJcw6etKiHCIv5FGr"><!--pnid:QZ8WzYdfToJzJ1Nqc2MRol-->不用苛责每一笔钱，只要知道这个月还剩多少余地，日子就踏实了。</p></div>
+            <div data-page-node-id="6W0tEEBKQAa1j3JPi104Fr" class="hero-copy"><h2 data-page-node-id="XNMEne5B1jkvnPa0upJB4G" id="dashboard-title"><!--pnid:v0PiXOGrhe2IKoeVk1lL1S-->今天也要花得明白</h2><p data-page-node-id="o3szNeJcw6etKiHCIv5FGr"><span id="hero-quote"><!--pnid:QZ8WzYdfToJzJ1Nqc2MRol-->不用苛责每一笔钱，只要知道这个月还剩多少余地，日子就踏实了。</span></p></div>
             <div data-page-node-id="jhA0npwrt7KBZaQ8hme1s5" aria-label="小猪存钱罐托着硬币与嫩芽" class="hero-illustration" role="img">
               <svg data-page-node-id="7705Af4TWJcJol9MS22UwB" aria-hidden="true" viewBox="0 0 260 170">
                 <path data-page-node-id="iY7RttL8o1wHpLXhtqPuAq" d="M22 132c18-31 45-45 82-41 33-39 88-34 109 3 22 5 34 18 35 38z" fill="var(--positive-pale)"/>
@@ -1789,16 +1793,55 @@
       document.documentElement.setAttribute('data-layout', mode);
       var sidebar = document.querySelector('.sidebar');
       if (!sidebar) return;
-      var brand = sidebar.querySelector('.brand');
-      var nav = sidebar.querySelector('#desktop-nav');
-      var footer = sidebar.querySelector('.sidebar-footer');
+      /* 节点可能已经被搬到 #top-nav 里，必须从整个文档查，不能只在 sidebar 里查 */
+      var brand = document.querySelector('.brand');
+      var nav = document.getElementById('desktop-nav');
+      var footer = document.querySelector('.sidebar-footer');
       if (!brand || !nav || !footer) return;
       var host = mode === 'top' ? ensureTopNav() : sidebar;
-      if (brand.parentNode !== host) host.appendChild(brand);
-      if (nav.parentNode !== host) host.appendChild(nav);
-      if (footer.parentNode !== host) host.appendChild(footer);
+      [brand, nav, footer].forEach(function (node) {
+        if (node.parentNode !== host) host.appendChild(node);
+      });
+      var topNav = document.getElementById('top-nav');
+      if (topNav && mode === 'side' && !topNav.childNodes.length) { topNav.parentNode.removeChild(topNav); topNavEl = null; }
     }
     function skinLayout(key) { return key === 'mint' ? 'side' : 'top'; }
+
+    /* ===== 首页一句话：多条轮换 ===== */
+    var HERO_QUOTES = [
+      '不用苛责每一笔钱，只要知道这个月还剩多少余地，日子就踏实了。',
+      '记账不是为了省钱，是为了把「钱去哪了」这个问题提前回答掉。',
+      '一杯奶茶 15 块，约等于 20 分钟家教——值不值，你自己说了算。',
+      '收入到手先分三份：要花的、要存的、可以随便花的。',
+      '月底不慌的人，多半是月初记过账的人。',
+      '花得明白，比省得辛苦更有用。',
+      '今天少点一次外卖，周末就能安心多吃一顿好的。',
+      '存钱罐不会说话，但它记得你每一次忍住。',
+      '预算不是限制，是提前替未来的自己留好余地。',
+      '每一笔小钱都记下来，一个月后你会感谢现在的自己。',
+      '自由基金里的每一块钱，都是你给自己留的退路。',
+      '把支出换算成工时，很多东西就没那么想买了。'
+    ];
+    var heroQuoteIndex = 0, heroQuoteTimer = null;
+    function heroQuoteEl() { return document.getElementById('hero-quote'); }
+    function showHeroQuote(next) {
+      var node = heroQuoteEl(); if (!node) return;
+      var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (reduce) { node.textContent = next; return; }
+      node.classList.add('quote-out');
+      setTimeout(function () { node.textContent = next; node.classList.remove('quote-out'); }, 460);
+    }
+    function nextHeroQuote() {
+      heroQuoteIndex = (heroQuoteIndex + 1) % HERO_QUOTES.length;
+      showHeroQuote(HERO_QUOTES[heroQuoteIndex]);
+    }
+    function startHeroQuotes() {
+      if (heroQuoteTimer || !heroQuoteEl()) return;
+      heroQuoteTimer = setInterval(function () {
+        if (document.hidden) return;
+        nextHeroQuote();
+      }, 7000);
+    }
 
     function applySkin(key, opts) {
       opts = opts || {};
@@ -1871,6 +1914,12 @@
       if (!themeMenuEl || !themeMenuAnchor) return;
       var r = themeMenuAnchor.getBoundingClientRect();
       var box = themeMenuEl.getBoundingClientRect();
+      if (!r.width && !r.height) {
+        /* 锚点不可见（例如当前版式下这个按钮被隐藏）→ 靠右上角兜底，别飞到左上角 */
+        themeMenuEl.style.left = Math.max(10, window.innerWidth - box.width - 16) + 'px';
+        themeMenuEl.style.top = '72px';
+        return;
+      }
       var left = Math.min(Math.max(10, r.left), Math.max(10, window.innerWidth - box.width - 10));
       var top = r.top - box.height - 8;
       if (top < 10) top = Math.min(r.bottom + 8, window.innerHeight - box.height - 10);
@@ -2018,7 +2067,14 @@
       var side = el('div'); side.appendChild(el('div', 'record-amount ' + (rightCls || ''), right));
       var actions = el('div', 'record-actions');
       var eb = el('button', 'secondary', '编辑'); eb.type = 'button'; eb.addEventListener('click', onEdit);
-      var db2 = el('button', 'danger', '删除'); db2.type = 'button'; db2.addEventListener('click', onDelete);
+      var db2 = el('button', 'danger', '删除'); db2.type = 'button';
+      var disarm = null;
+      db2.addEventListener('click', function () {
+        if (!onDelete) return;
+        if (db2.dataset.armed === '1') { clearTimeout(disarm); onDelete(); return; }
+        db2.dataset.armed = '1'; db2.textContent = '确认删除'; db2.classList.add('confirming');
+        disarm = setTimeout(function () { db2.dataset.armed = ''; db2.textContent = '删除'; db2.classList.remove('confirming'); }, 2600);
+      });
       actions.appendChild(eb); actions.appendChild(db2); side.appendChild(actions);
       c.appendChild(holder); c.appendChild(copy); c.appendChild(side);
       return c;
@@ -2527,6 +2583,7 @@
     $('#expense-date').value = localDate();
     $('#summary-month').value = monthStr(0);
     restoreDraft();
+    startHeroQuotes();
     applyTheme(themeCacheMode(), { silent: true });
     applySkin(skinCacheMode(), { silent: true });
     bindEvents();
