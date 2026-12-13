@@ -224,6 +224,8 @@ npx wrangler d1 execute worker-ledger-db --local --file=./scripts/cleanup-data.s
 - 主题菜单里分成「主题」和「皮肤」两组，选项写回 `settings.theme` / `settings.skin`，另一台设备打开自动跟随。
 - 首帧预着色脚本从 `localStorage['ledger.theme']` / `['ledger.skin']` 读上次的选择，先上色再渲染，避免刷新时闪一下白。
 - 设计来源：奶油薄荷是原版手账风；暖纸取自「首富的记账本」（米白纸面 + 横线 + 橄榄绿 + DIN 数字）；拾光取自「拾光集·大学生活手记」（蓝绿渐变 + 白色卡片 + 22px 圆角）。
+- 换肤不只是换色：每套皮肤还会重排「表面质感」——暖纸把面板换成白底细边大圆角、侧栏激活态改成墨黑胶囊；拾光给顶栏加蓝绿渐变横幅、卡片改成无边框 + 蓝色柔光、侧栏激活态改成白色浮起。只动 CSS，DOM 与信息结构不变。
+- 皮肤自带整块背景时要注意继承：基底 `body` 设了 `background-size: 22px 22px`（点阵纸），换肤后必须同时把 `background-size` 改回 `100% 100%`，否则渐变会被切成 22px 方格。
 
 ### 页面生成链
 
@@ -237,6 +239,7 @@ python scripts/patch-v4.py        # + 主题三态与深色配色
 python scripts/patch-v5.py        # + 金额算式
 python scripts/patch-v6.py        # + 「最近 N 笔」标题跟真实条数走
 python scripts/patch-v7.py        # + 三套皮肤（奶油薄荷 / 暖纸 / 拾光）
+python scripts/patch-v8.py        # + 皮肤外观增强（白卡 / 胶囊导航 / 渐变顶栏）
 ```
 
 原始设计稿不随仓库分发（属个人设计稿），所以这几个脚本要配 `SOURCE_HTML` 环境变量指到你的副本才能跑；
