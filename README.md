@@ -75,7 +75,7 @@ D1（expenses / summaries / settings / todos / login_guard）
 ├── migrations/                 # 线上旧库的增量迁移，按序号跑
 ├── wrangler.toml               # D1 binding / Pages 配置
 ├── scripts/
-│   ├── e2e.mjs                 # CDP 端到端验收（79 项断言）
+│   ├── e2e.mjs                 # CDP 端到端验收（82 项断言）
 │   ├── cleanup-data.sql        # 清空流水/月结/待办，保留设置
 │   └── patch-v*.py             # 页面增量改造脚本（见「设计说明」）
 └── docs/
@@ -184,7 +184,7 @@ npx wrangler pages deploy public --project-name worker-ledger --branch main
 
 > ⚠️ `scripts/cleanup-data.sql` 会清空三张业务表，**只用于本地开发库**（`--local`）。生产库是真实账本，任何时候都不要对 `--remote` 跑它；误删只能用 `wrangler d1 time-travel restore` 回滚。生产验收请让 e2e 自己按标记删除测试数据。
 
-`scripts/e2e.mjs` 用 CDP 直接驱动本机 Edge/Chrome，覆盖 79 项断言：401 → 口令遮罩 → 错误口令中文提示 → 登录 → 记收入/支出 → 金额算式 → 待办增删改查与分组 → 换独立 profile（等同无痕）看到同一份数据 → 修改 → 轮询同步 → 删除 → 390px 与 1440px 无横向滚动 → 逐元素越界扫描 → 主题三态 → 皮肤切换与写回 → 切回奶油薄荷后侧栏仍在 → 删除二次确认 → 首页文案轮换 → 控制台无报错。
+`scripts/e2e.mjs` 用 CDP 直接驱动本机 Edge/Chrome，覆盖 82 项断言：401 → 口令遮罩 → 错误口令中文提示 → 登录 → 记收入/支出 → 金额算式 → 待办增删改查与分组 → 换独立 profile（等同无痕）看到同一份数据 → 修改 → 轮询同步 → 删除 → 390px 与 1440px 无横向滚动 → 逐元素越界扫描 → 主题三态 → 皮肤切换与写回 → 切回奶油薄荷后侧栏仍在 → 删除二次确认 → 首页文案轮换 → 控制台无报错。
 
 ```bash
 # 本地
@@ -229,6 +229,7 @@ npx wrangler d1 execute worker-ledger-db --local --file=./scripts/cleanup-data.s
 - 换版式：奶油薄荷用左侧栏；暖纸和拾光切成顶部导航（暖纸是白色圆角导航条 + 墨黑胶囊，拾光是无底色 Tab + 下划线选中态，顶栏保留蓝绿渐变横幅）。DOM 不重写——运行时把已有的 `.brand` / `#desktop-nav` / `.sidebar-footer` 搬进顶部容器，事件监听原样保留，切回奶油薄荷再搬回侧栏。
 - 换肤不只是换色：每套皮肤还会重排「表面质感」——暖纸把面板换成白底细边大圆角、侧栏激活态改成墨黑胶囊；拾光给顶栏加蓝绿渐变横幅、卡片改成无边框 + 蓝色柔光、侧栏激活态改成白色浮起。只动 CSS，DOM 与信息结构不变。
 - 皮肤自带整块背景时要注意继承：基底 `body` 设了 `background-size: 22px 22px`（点阵纸），换肤后必须同时把 `background-size` 改回 `100% 100%`，否则渐变会被切成 22px 方格。
+- 顶部导航的排版约束：`.nav-list` 是 flex 子项，必须写 `min-width: 0` 才会在放不下时内部横向滚动，否则它按内容宽度撑开、把最后一项裁掉（曾经「有趣发现」只剩半个图标）；`.brand` / `.sidebar-footer` 从侧栏搬过来时会带上原来的虚线边框，要在 `.top-nav` 作用域里 `border: 0` 清掉。宽度不足时按 1280 / 1120 两级依次收掉品牌标题、品牌整块和按钮文字。
 
 ### 页面生成链
 
@@ -246,6 +247,8 @@ python scripts/patch-v8.py        # + 皮肤外观增强（白卡 / 胶囊导航
 python scripts/patch-v9.py        # + 版式模板（暖纸/拾光切成顶部导航）
 python scripts/patch-v10.py       # + 记账删除二次确认、首页一句话轮换
 python scripts/patch-v11.py       # 修复切回奶油薄荷后侧栏被搬空
+python scripts/patch-v12.py       # + 顶部导航排版（7 项不再被裁、去掉多余虚线）
+python scripts/patch-v13.py       # + 顶部导航居中分布（放不下时自动退回左对齐）
 ```
 
 原始设计稿不随仓库分发（属个人设计稿），所以这几个脚本要配 `SOURCE_HTML` 环境变量指到你的副本才能跑；

@@ -445,6 +445,23 @@ try {
   await pa.js(`scrollTo(0, 0)`);
   await sleep(300);
   await pa.shot('09e-skin-paper-1440.png');
+  const navFitJs = `(() => {
+    const n = document.getElementById('top-nav'), l = document.getElementById('desktop-nav');
+    if (!n || !l) return { skip: 1 };
+    const btns = [...l.querySelectorAll('.nav-button')];
+    const lr = l.getBoundingClientRect();
+    const last = btns[btns.length - 1].getBoundingClientRect();
+    return {
+      items: btns.length,
+      clipped: Math.round(last.right - lr.right),
+      overflow: l.scrollWidth - l.clientWidth,
+      lastText: btns[btns.length - 1].textContent.trim(),
+      pageOverflow: document.documentElement.scrollWidth - window.innerWidth
+    };
+  })()`;
+  const fitPaper = await pa.js(navFitJs);
+  log(fitPaper.items === 7 && fitPaper.clipped <= 1, '版式: 暖纸顶栏 7 项都不被裁切', JSON.stringify(fitPaper));
+  log(fitPaper.overflow <= 1, '版式: 暖纸顶栏导航不溢出', JSON.stringify(fitPaper));
   await sleep(800);
   await pa.js(`document.querySelector('#theme-button').click()`);
   await pa.waitFor(`!!document.querySelector('.skin-menu-item[data-skin-key="journal"]')`);
@@ -456,6 +473,8 @@ try {
   await pa.js(`scrollTo(0, 0)`);
   await sleep(300);
   await pa.shot('09f-skin-journal-1440.png');
+  const fitJournal = await pa.js(navFitJs);
+  log(fitJournal.items === 7 && fitJournal.clipped <= 1, '版式: 拾光顶栏 7 项都不被裁切', JSON.stringify(fitJournal));
   let savedSkin = '';
   for (let i = 0; i < 16; i++) {
     savedSkin = await pa.js(`fetch('/api/all', { credentials: 'same-origin' }).then(r => r.json()).then(d => (d.settings || []).filter(s => s['设置键'] === 'skin').map(s => s['设置值'])[0] || '')`);

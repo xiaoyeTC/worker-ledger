@@ -1013,6 +1013,86 @@
       color: #8fb6e8; border-bottom-color: #4d7fc0;
     }
 
+
+    /* ===== v12: 顶部导航排版 ===== */
+    @media (min-width: 768px) {
+      html[data-layout="top"] .top-nav {
+        gap: 10px;
+        padding: 9px 12px;
+        flex-wrap: nowrap;
+        overflow: hidden;
+      }
+      html[data-layout="top"] .top-nav .brand {
+        flex: 0 0 auto;
+        border: 0;
+        padding: 0;
+        background: transparent;
+      }
+      html[data-layout="top"] .top-nav .brand-mark {
+        width: 34px; height: 34px; border-radius: 11px;
+      }
+      html[data-layout="top"] .top-nav .brand h1 { font-size: 15px; white-space: nowrap; }
+      html[data-layout="top"] .top-nav .nav-list {
+        flex: 1 1 auto;
+        min-width: 0;
+        gap: 2px;
+        overflow-x: auto;
+        overflow-y: hidden;
+        scrollbar-width: none;
+        -ms-overflow-style: none;
+        padding: 0 2px;
+        scroll-behavior: smooth;
+      }
+      html[data-layout="top"] .top-nav .nav-list::-webkit-scrollbar { width: 0; height: 0; }
+      html[data-layout="top"] .top-nav .nav-button {
+        flex: 0 0 auto;
+        gap: 5px;
+        padding: 8px 10px;
+        font-size: 13px;
+        min-height: 34px;
+        white-space: nowrap;
+      }
+      html[data-layout="top"] .top-nav .nav-button .app-icon { width: 15px; height: 15px; }
+      html[data-layout="top"] .top-nav .sidebar-footer {
+        flex: 0 0 auto;
+        border: 0;
+        padding: 0;
+        margin: 0 0 0 2px;
+        background: transparent;
+      }
+      html[data-layout="top"] .top-nav .sidebar-footer button {
+        min-height: 34px;
+        padding: 6px 10px;
+        font-size: 13px;
+        gap: 5px;
+        white-space: nowrap;
+      }
+      html[data-layout="top"] .top-nav .sidebar-footer button .app-icon { width: 15px; height: 15px; }
+    }
+
+    /* 窄一点的桌面：先收掉品牌副标题，再收掉整块品牌，把宽度全留给导航 */
+    @media (min-width: 768px) and (max-width: 1279px) {
+      html[data-layout="top"] .top-nav .brand h1 { display: none; }
+    }
+    @media (min-width: 768px) and (max-width: 1120px) {
+      html[data-layout="top"] .top-nav .brand { display: none; }
+      html[data-layout="top"] .top-nav .sidebar-footer button span { display: none; }
+      html[data-layout="top"] .top-nav .sidebar-footer button { padding: 6px 8px; }
+    }
+
+    /* 拾光：顶部 tab 收一点内边距，避免 7 项挤成两行 */
+    html[data-layout="top"][data-skin="journal"] .top-nav .nav-button { padding: 10px 10px 12px; }
+    html[data-layout="top"][data-skin="paper"] .top-nav .nav-button.active { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.04); }
+
+    /* ===== v13: 顶部导航居中分布 ===== */
+    @media (min-width: 768px) {
+      html[data-layout="top"] .top-nav .nav-list {
+        justify-content: center;
+        padding: 0 6px;
+      }
+      /* 空间不足时才退回左对齐，保证首项不会被挤出可视区 */
+      html[data-layout="top"] .top-nav .nav-list.is-tight { justify-content: flex-start; }
+    }
   </style>
   <script>
     /* 首帧前先按缓存定色，避免深色用户看到白屏闪一下 */
@@ -1788,6 +1868,19 @@
       if (host) host.insertBefore(topNavEl, host.firstChild);
       return topNavEl;
     }
+    
+    // v13: 顶栏放不下时退回左对齐（居中会导致首项被裁）
+    function syncTopNavFit() {
+      var list = document.getElementById('desktop-nav');
+      if (!list) return;
+      if (!window.__topNavFitBound) {
+        window.__topNavFitBound = true;
+        window.addEventListener('resize', syncTopNavFit);
+        window.addEventListener('orientationchange', syncTopNavFit);
+      }
+      list.classList.toggle('is-tight', list.scrollWidth - list.clientWidth > 1);
+    }
+
     function applyLayout(layout) {
       var mode = layout === 'top' ? 'top' : 'side';
       document.documentElement.setAttribute('data-layout', mode);
@@ -1848,6 +1941,7 @@
       skinMode = normalizeSkin(key);
       document.documentElement.setAttribute('data-skin', skinMode);
       applyLayout(skinLayout(skinMode));
+      requestAnimationFrame(syncTopNavFit);
       try { localStorage.setItem(SKIN_CACHE_KEY, skinMode); } catch (e) { /* 缓存失败不影响使用 */ }
       if (themeMenuEl) syncThemeMenu();
       if (!opts.silent) toast('皮肤已切换为「' + skinInfo(skinMode).label + '」');
