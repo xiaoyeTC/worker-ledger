@@ -4,7 +4,7 @@
  *   PUT    → 更新（可只传「完成于」来打勾／取消，合并旧值后校验）
  *   DELETE → 删除
  */
-import { json, fail, readBody } from '../_shared.js';
+import { json, fail, readBody, dbFail } from '../_shared.js';
 import { TODO_COLUMNS, normalizeTodo, selectColumns } from '../_model.js';
 
 async function findRow(env, id) {
@@ -36,7 +36,7 @@ export async function onRequestPut({ params, request, env }) {
       .run();
     return json({ ok: true, record: row });
   } catch (error2) {
-    return fail(`更新待办失败：${error2.message || error2}`, 500);
+    return dbFail('更新待办失败', error2);
   }
 }
 
@@ -48,7 +48,7 @@ export async function onRequestDelete({ params, env }) {
     await env.DB.prepare('DELETE FROM todos WHERE id = ?').bind(params.id).run();
     return json({ ok: true, id: params.id });
   } catch (error) {
-    return fail(`删除待办失败：${error.message || error}`, 500);
+    return dbFail('删除待办失败', error);
   }
 }
 

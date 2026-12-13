@@ -3,7 +3,7 @@
  *   GET  → 全部设置
  *   POST → 按「设置键」upsert（设置键唯一，已存在则覆盖设置值与更新时间）
  */
-import { json, fail, readBody } from '../_shared.js';
+import { json, fail, readBody, dbFail } from '../_shared.js';
 import { SETTING_COLUMNS, normalizeSetting, selectColumns } from '../_model.js';
 
 export async function onRequestGet({ env }) {
@@ -16,7 +16,7 @@ export async function onRequestGet({ env }) {
       settings: (results || []).map((row) => ({ id: row['设置键'], ...row })),
     });
   } catch (error) {
-    return fail(`读取设置失败：${error.message || error}`, 500);
+    return dbFail('读取设置失败', error);
   }
 }
 
@@ -33,7 +33,7 @@ export async function onRequestPost({ request, env }) {
       .run();
     return json({ ok: true, record: { id: row['设置键'], ...row } });
   } catch (error2) {
-    return fail(`保存设置失败：${error2.message || error2}`, 500);
+    return dbFail('保存设置失败', error2);
   }
 }
 

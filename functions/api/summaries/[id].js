@@ -2,7 +2,7 @@
  * /api/summaries/:id
  *   GET / PUT / DELETE 单条月度总结
  */
-import { json, fail, readBody } from '../_shared.js';
+import { json, fail, readBody, dbFail } from '../_shared.js';
 import { SUMMARY_COLUMNS, normalizeSummary, selectColumns } from '../_model.js';
 
 async function findRow(env, id) {
@@ -32,7 +32,7 @@ export async function onRequestPut({ params, request, env }) {
       .run();
     return json({ ok: true, record: row });
   } catch (error2) {
-    return fail(`更新月度总结失败：${error2.message || error2}`, 500);
+    return dbFail('更新月度总结失败', error2);
   }
 }
 
@@ -44,7 +44,7 @@ export async function onRequestDelete({ params, env }) {
     await env.DB.prepare('DELETE FROM summaries WHERE id = ?').bind(params.id).run();
     return json({ ok: true, id: params.id });
   } catch (error) {
-    return fail(`删除月度总结失败：${error.message || error}`, 500);
+    return dbFail('删除月度总结失败', error);
   }
 }
 

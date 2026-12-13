@@ -28,8 +28,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** 把请求来源 IP 哈希成固定长度键，库里不落明文 IP。 */
 async function guardKey(request, env) {
-  const raw = request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || 'unknown';
-  const ip = raw.split(',')[0].trim();
+  // 只信 Cloudflare 注入的 cf-connecting-ip；X-Forwarded-For 客户端可伪造，不能作为计数依据
+  let ip = (request.headers.get('cf-connecting-ip') || '').trim() || 'unknown';
+  // IPv6 归并到 /64：同一网段换地址不该换出一个新桶
+  if (ip.includes(':')) ip = ip.split(':').slice(0, 4).join(':') + '::/64';
   const data = new TextEncoder().encode(`${ip}|${env.AUTH_SECRET || 'no-secret'}`);
   const buf = await crypto.subtle.digest('SHA-256', data);
   return [...new Uint8Array(buf)]
@@ -38,50 +40,55 @@ async function guardKey(request, env) {
     .join('');
 }
 
+/** 守卫表不可用时不放行（fail-closed），避免数据库故障等于关闭防爆破。 */
 async function readGuard(env, key) {
-  try {
-    return await env.DB.prepare('SELECT 失败次数, 更新时间, 锁定到 FROM login_guard WHERE 键 = ?').bind(key).first();
-  } catch {
-    return null; // 守卫表不可用时不影响正常登录
-  }
+  return env.DB.prepare('SELECT 失败次数, 更新时间, 锁定到 FROM login_guard WHERE 键 = ?').bind(key).first();
 }
 
 async function clearGuard(env, key) {
   try {
     await env.DB.prepare('DELETE FROM login_guard WHERE 键 = ?').bind(key).run();
-  } catch {
-    /* 忽略：下次成功登录会再清一次 */
+  } catch (error) {
+    console.error('[login] 清空失败计数失败', error);
   }
 }
 
-/** 记一次失败，返回 { fails, locked }；窗口过期或锁定已到期则从 1 重新计数。 */
-async function bumpGuard(env, key, prev, now) {
-  const lockedUntil = prev && prev.锁定到 ? Date.parse(prev.锁定到) : 0;
-  const updatedAt = prev && prev.更新时间 ? Date.parse(prev.更新时间) : 0;
-  const lockExpired = lockedUntil > 0 && lockedUntil <= now;
-  const fresh = !prev || now - updatedAt > WINDOW_MS || lockExpired;
-  const fails = fresh ? 1 : Number(prev.失败次数 || 0) + 1;
-  const locked = fails >= MAX_FAILS ? new Date(now + LOCK_MS).toISOString() : null;
-  try {
-    await env.DB.prepare(
-      `INSERT INTO login_guard (键, 失败次数, 更新时间, 锁定到) VALUES (?, ?, ?, ?)
-       ON CONFLICT(键) DO UPDATE SET
-         失败次数 = excluded.失败次数,
-         更新时间 = excluded.更新时间,
-         锁定到   = excluded.锁定到`
-    )
-      .bind(key, fails, new Date(now).toISOString(), locked)
+/**
+ * 记一次失败：在 SQL 里原子自增，并发请求也不会互相覆盖计数。
+ * 窗口过期（或锁定已到期）时从 1 重新计数。返回累计失败次数。
+ */
+async function bumpGuard(env, key, now) {
+  const nowIso = new Date(now).toISOString();
+  const windowStart = new Date(now - WINDOW_MS).toISOString();
+  const row = await env.DB.prepare(
+    `INSERT INTO login_guard (键, 失败次数, 更新时间, 锁定到) VALUES (?1, 1, ?2, NULL)
+     ON CONFLICT(键) DO UPDATE SET
+       失败次数 = CASE
+         WHEN login_guard.更新时间 < ?3 THEN 1
+         WHEN login_guard.锁定到 IS NOT NULL AND login_guard.锁定到 <= ?2 THEN 1
+         ELSE login_guard.失败次数 + 1 END,
+       更新时间 = ?2,
+       锁定到 = CASE
+         WHEN login_guard.更新时间 < ?3 THEN NULL
+         WHEN login_guard.锁定到 IS NOT NULL AND login_guard.锁定到 <= ?2 THEN NULL
+         ELSE login_guard.锁定到 END
+     RETURNING 失败次数`
+  )
+    .bind(key, nowIso, windowStart)
+    .first();
+  const fails = Number(row && row['失败次数']) || 1;
+  if (fails >= MAX_FAILS) {
+    await env.DB.prepare('UPDATE login_guard SET 锁定到 = ? WHERE 键 = ?')
+      .bind(new Date(now + LOCK_MS).toISOString(), key)
       .run();
-    if (fails === 1) {
-      // 顺手清理一天前的旧记录，表不会无限增长
-      await env.DB.prepare('DELETE FROM login_guard WHERE 更新时间 < ?')
-        .bind(new Date(now - 24 * 60 * 60 * 1000).toISOString())
-        .run();
-    }
-  } catch {
-    /* 写入失败就退化成只靠固定延迟，不阻断登录 */
   }
-  return { fails, locked };
+  if (fails === 1) {
+    // 顺手清理一天前的旧记录，表不会无限增长
+    await env.DB.prepare('DELETE FROM login_guard WHERE 更新时间 < ?')
+      .bind(new Date(now - 24 * 60 * 60 * 1000).toISOString())
+      .run();
+  }
+  return fails;
 }
 
 function lockedResponse(untilMs, now) {
@@ -108,7 +115,13 @@ export async function onRequestPost({ request, env }) {
 
   const key = await guardKey(request, env);
   const now = Date.now();
-  const row = await readGuard(env, key);
+  let row;
+  try {
+    row = await readGuard(env, key);
+  } catch (error) {
+    console.error('[login] 读取失败计数失败', error);
+    return fail('登录服务暂时不可用，请稍后重试', 503);
+  }
   if (row && row.锁定到) {
     const until = Date.parse(row.锁定到);
     if (Number.isFinite(until) && until > now) return lockedResponse(until, now);
@@ -119,9 +132,17 @@ export async function onRequestPost({ request, env }) {
   if (!passcode) return fail('请输入访问口令', 400);
 
   if (!safeEqual(passcode, env.ACCESS_PASSCODE)) {
-    const { fails, locked } = await bumpGuard(env, key, row, now);
+    let fails;
+    try {
+      fails = await bumpGuard(env, key, now);
+    } catch (error) {
+      // 守卫表不可用时拒绝登录，而不是退化成无限次尝试
+      console.error('[login] 记录失败次数失败', error);
+      await sleep(FAIL_DELAY_MS);
+      return fail('登录服务暂时不可用，请稍后重试', 503);
+    }
     await sleep(FAIL_DELAY_MS);
-    if (locked) return lockedResponse(Date.parse(locked), Date.now());
+    if (fails >= MAX_FAILS) return lockedResponse(now + LOCK_MS, Date.now());
     const left = Math.max(0, MAX_FAILS - fails);
     return fail(left <= 2 ? `访问口令不正确，再错 ${left} 次将锁定 10 分钟` : '访问口令不正确', 401);
   }

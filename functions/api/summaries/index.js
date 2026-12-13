@@ -3,7 +3,7 @@
  *   GET  → 全部月度总结（按月份倒序）
  *   POST → 新增；同一「月份」已存在时按月份覆盖更新（返回原有 id），避免 UNIQUE 冲突
  */
-import { json, fail, readBody } from '../_shared.js';
+import { json, fail, readBody, dbFail } from '../_shared.js';
 import { SUMMARY_COLUMNS, normalizeSummary, selectColumns } from '../_model.js';
 
 export async function onRequestGet({ env }) {
@@ -13,7 +13,7 @@ export async function onRequestGet({ env }) {
     ).all();
     return json({ ok: true, summaries: results || [] });
   } catch (error) {
-    return fail(`读取月度总结失败：${error.message || error}`, 500);
+    return dbFail('读取月度总结失败', error);
   }
 }
 
@@ -22,26 +22,21 @@ export async function onRequestPost({ request, env }) {
   if (error) return fail(error, 400);
 
   try {
-    const existing = await env.DB.prepare('SELECT id FROM summaries WHERE "月份" = ?').bind(row['月份']).first();
-    if (existing) {
-      await env.DB.prepare(
-        `UPDATE summaries SET "收入" = ?, "支出" = ?, "结余" = ?, "固定支出" = ?, "弹性支出" = ?, updated_at = datetime('now')
-          WHERE id = ?`,
-      )
-        .bind(row['收入'], row['支出'], row['结余'], row['固定支出'], row['弹性支出'], existing.id)
-        .run();
-      return json({ ok: true, record: { ...row, id: existing.id } });
-    }
-
-    await env.DB.prepare(
+    // 单语句 upsert：并发写同一个月也不会撞 UNIQUE
+    const saved = await env.DB.prepare(
       `INSERT INTO summaries (${selectColumns(SUMMARY_COLUMNS)})
-       VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
+       ON CONFLICT("月份") DO UPDATE SET
+         "收入" = excluded."收入", "支出" = excluded."支出", "结余" = excluded."结余",
+         "固定支出" = excluded."固定支出", "弹性支出" = excluded."弹性支出",
+         updated_at = datetime('now')
+       RETURNING id`,
     )
       .bind(row.id, row['月份'], row['收入'], row['支出'], row['结余'], row['固定支出'], row['弹性支出'])
-      .run();
-    return json({ ok: true, record: row }, 201);
+      .first();
+    return json({ ok: true, record: { ...row, id: (saved && saved.id) || row.id } });
   } catch (error2) {
-    return fail(`保存月度总结失败：${error2.message || error2}`, 500);
+    return dbFail('保存月度总结失败', error2);
   }
 }
 

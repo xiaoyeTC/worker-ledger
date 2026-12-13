@@ -14,8 +14,7 @@
     "dev": "wrangler pages dev public --port 8788 --ip 127.0.0.1",
     "deploy": "wrangler pages deploy public --project-name worker-ledger --branch main",
     "e2e": "node scripts/e2e.mjs",
-    "clean:local": "wrangler d1 execute worker-ledger-db --local --file=./scripts/cleanup-data.sql",
-    "clean:remote": "wrangler d1 execute worker-ledger-db --remote --file=./scripts/cleanup-data.sql"
+    "clean:local": "wrangler d1 execute worker-ledger-db --local --file=./scripts/cleanup-data.sql"
   },
   "devDependencies": {
     "wrangler": "^4.173.1"

@@ -75,7 +75,7 @@ D1（expenses / summaries / settings / todos / login_guard）
 ├── migrations/                 # 线上旧库的增量迁移，按序号跑
 ├── wrangler.toml               # D1 binding / Pages 配置
 ├── scripts/
-│   ├── e2e.mjs                 # CDP 端到端验收（82 项断言）
+│   ├── e2e.mjs                 # CDP 端到端验收（88 项断言）
 │   ├── cleanup-data.sql        # 清空流水/月结/待办，保留设置
 │   └── patch-v*.py             # 页面增量改造脚本（见「设计说明」）
 └── docs/
@@ -179,12 +179,15 @@ npx wrangler pages deploy public --project-name worker-ledger --branch main
 - 改 `ACCESS_PASSCODE` 不会踢掉已登录的浏览器；要让所有旧会话立刻失效，换 `AUTH_SECRET`。
 - 数据库里不存明文 IP，`login_guard` 只存哈希。
 - 前端 `localStorage` 只放两样东西：主题偏好（首帧预着色，防止深色闪白）和未提交的表单草稿。业务数据永远以 D1 为准。
+- 接口不接受 Header 里的明文口令：`X-Ledger-Token` 已删除，`Authorization: Bearer` 只认 HMAC 会话 token，避免绕开登录限速。
+- 登录失败计数在一条 SQL 里原子自增（并发也绕不过 5 次上限）；守卫表不可用时登录 fail-closed 返回 503，不会因为数据库抖动就放行。
+- 金额上限 ¥1,000,000,000、换算工时上限 1,000,000 小时，越界或非数字一律 400；数据库错误只回通用文案，原文只写服务端日志。
 
 ## 测试
 
-> ⚠️ `scripts/cleanup-data.sql` 会清空三张业务表，**只用于本地开发库**（`--local`）。生产库是真实账本，任何时候都不要对 `--remote` 跑它；误删只能用 `wrangler d1 time-travel restore` 回滚。生产验收请让 e2e 自己按标记删除测试数据。
+> ⚠️ `scripts/cleanup-data.sql` 会清空三张业务表，**只用于本地开发库**（`--local`）。生产库是真实账本，任何时候都不要对 `--remote` 跑它；误删只能用 `wrangler d1 time-travel restore` 回滚。生产验收请让 e2e 自己按标记删除测试数据：每轮测试数据都带 `E2E#<runId>-` 前缀，脚本只删这个前缀的记录，并且**非本地地址默认不清理**，要清必须显式 `ALLOW_PROD_CLEANUP=1`。
 
-`scripts/e2e.mjs` 用 CDP 直接驱动本机 Edge/Chrome，覆盖 82 项断言：401 → 口令遮罩 → 错误口令中文提示 → 登录 → 记收入/支出 → 金额算式 → 待办增删改查与分组 → 换独立 profile（等同无痕）看到同一份数据 → 修改 → 轮询同步 → 删除 → 390px 与 1440px 无横向滚动 → 逐元素越界扫描 → 主题三态 → 皮肤切换与写回 → 切回奶油薄荷后侧栏仍在 → 删除二次确认 → 首页文案轮换 → 控制台无报错。
+`scripts/e2e.mjs` 用 CDP 直接驱动本机 Edge/Chrome，覆盖 88 项断言：401 → 口令遮罩 → 错误口令中文提示 → 登录 → 记收入/支出 → 金额算式 → 待办增删改查与分组 → 换独立 profile（等同无痕）看到同一份数据 → 修改 → 轮询同步 → 删除 → 390px 与 1440px 无横向滚动 → 逐元素越界扫描 → 主题三态 → 皮肤切换与写回 → 切回奶油薄荷后侧栏仍在 → 删除二次确认 → 首页文案轮换 → 控制台无报错。
 
 ```bash
 # 本地
@@ -249,6 +252,7 @@ python scripts/patch-v10.py       # + 记账删除二次确认、首页一句话
 python scripts/patch-v11.py       # 修复切回奶油薄荷后侧栏被搬空
 python scripts/patch-v12.py       # + 顶部导航排版（7 项不再被裁、去掉多余虚线）
 python scripts/patch-v13.py       # + 顶部导航居中分布（放不下时自动退回左对齐）
+python scripts/patch-v14.py       # 健壮性修复（收入不再算弹性支出 / 设置失败重试 / 轮询丢快照 / 草稿分表单）
 ```
 
 原始设计稿不随仓库分发（属个人设计稿），所以这几个脚本要配 `SOURCE_HTML` 环境变量指到你的副本才能跑；

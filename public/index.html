@@ -1093,7 +1093,8 @@
       /* 空间不足时才退回左对齐，保证首项不会被挤出可视区 */
       html[data-layout="top"] .top-nav .nav-list.is-tight { justify-content: flex-start; }
     }
-  </style>
+  /* v14: robustness fixes (js only) */
+</style>
   <script>
     /* 首帧前先按缓存定色，避免深色用户看到白屏闪一下 */
     (function () {
@@ -1395,7 +1396,7 @@
     var API = '/api';
     var POLL_MS = 7000;
     var session = { authed: false };
-    var syncInFlight = false, syncFails = 0, lastSignature = '', pollTimer = null, loginEl = null;
+    var dataGen = 0, pollInFlight = false, loadInFlight = null, syncFails = 0, lastSignature = '', pollTimer = null, loginEl = null;
 
     /* 所有读写都走这里：带 Cookie、解析 JSON、401 立刻弹口令框 */
     function apiJson(path, opts) {
@@ -1507,20 +1508,19 @@
     }
 
     /* 正在编辑表单时暂停轮询，避免覆盖输入中的内容 */
+    var dirtyForms = {};
     function isEditing() {
       if (editExpenseId || editSummaryId || editTodoId) return true;
-      if (Object.keys(pendingSettings).length) return true;
-      var a = document.activeElement;
-      if (!a) return false;
-      var tag = String(a.tagName || '').toUpperCase();
-      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      return Object.keys(dirtyForms).length > 0;
     }
 
     function pollOnce() {
-      if (!session.authed || document.hidden || busyCount > 0 || syncInFlight || isEditing()) return;
-      syncInFlight = true;
+      if (!session.authed || document.hidden || busyCount > 0 || pollInFlight || isEditing()) return;
+      pollInFlight = true;
+      var gen = dataGen;
       apiJson('/all').then(function (data) {
-        syncInFlight = false;
+        pollInFlight = false;
+        if (gen !== dataGen) return; // 期间发生过写入或整表刷新，丢弃这份过期快照
         syncFails = 0;
         var before = lastSignature;
         applyData(data);
@@ -1531,7 +1531,7 @@
           $('#top-reminder').textContent = '已同步其他设备的改动 · ' + state.expenses.length + ' 笔流水 · ' + state.todos.length + ' 项待办';
         }
       }, function (e) {
-        syncInFlight = false;
+        pollInFlight = false;
         syncFails++;
         if (syncFails >= 2) { syncFails = 0; readFail(e); }
       });
@@ -1546,7 +1546,7 @@
 
     var state = { expenses: [], summaries: [], settings: {}, settingIds: {}, todos: [] };
     var editExpenseId = '', editSummaryId = '', editTodoId = '', editTodoDone = '', todoFilter = '全部', expenseLimit = 30;
-    var pendingSettings = {}, settingTimer = null, syncTimer = null;
+    var pendingSettings = {}, settingTimer = null;
     var retryAction = null, busyCount = 0, toastTimer = null;
     var CATEGORIES = ['吃饭', '交通', '购物', '娱乐', '学习', '住宿', '其他'];
     var INCOME_CATEGORIES = ['生活费', '兼职', '奖学金', '红包', '报销', '其他'];
@@ -1650,33 +1650,42 @@
     function txt(row, key) { var v = row ? row[key] : ''; return v === null || v === undefined ? '' : String(v); }
     function formulaRow(label, value) { var r = el('div', 'formula-row'); r.appendChild(el('dt', '', label)); r.appendChild(el('dd', '', value)); return r; }
 
-    function showAlert(msg, retry) {
+    /* v14: 写入失败的提示是粘性的——轮询或别的写入成功不能顺手把它抹掉 */
+    var alertSticky = '';
+    function showAlert(msg, retry, owner) {
       var bar = $('#storage-alert');
       $('#storage-alert-text').textContent = msg;
       bar.hidden = false;
       retryAction = retry || null;
       $('#retry-button').hidden = !retryAction;
+      alertSticky = owner ? String(owner) : '';
     }
-    function clearAlert() { $('#storage-alert').hidden = true; retryAction = null; }
+    function clearAlert(force, owner) {
+      if (!force && alertSticky && owner !== alertSticky) return;
+      $('#storage-alert').hidden = true; retryAction = null; alertSticky = '';
+    }
     function errText(e) { if (!e) return '未知原因'; return String(e.message || e.msg || e || '未知原因').slice(0, 90); }
-    function readFail(e) { showAlert('在线数据读取失败：' + errText(e) + '。界面已显示，请点「重试」重新拉取。', function () { loadAll(); }); $('#top-reminder').textContent = '数据未同步，点上方「重试」'; }
+    function readFail(e) { showAlert('在线数据读取失败：' + errText(e) + '。界面已显示，请点「重试」重新拉取。', function () { clearAlert(true); loadAll(); }); $('#top-reminder').textContent = '数据未同步，点上方「重试」'; }
     function writeFail(label, e, replay) {
       setBusy(false);
-      showAlert('写入失败：' + label + '（' + errText(e) + '）。这笔改动没有保存，请点「重试」。', replay || function () { loadAll(); });
+      showAlert('写入失败：' + label + '（' + errText(e) + '）。这笔改动没有保存，请点「重试」。', replay || function () { clearAlert(true); loadAll(); }, label);
     }
 
-    /* 三张表由 /api/all 一次取回；这里保留同名查询函数，便于单独刷新某张表 */
-    function queryExpenses() { return apiJson('/expenses').then(function (r) { return r.expenses || []; }); }
-    function querySummaries() { return apiJson('/summaries').then(function (r) { return r.summaries || []; }); }
-    function querySettings() { return apiJson('/settings').then(function (r) { return r.settings || []; }); }
+    /* v14: 四张表统一走 /api/all，单表查询函数已删除，避免多份快照互相覆盖 */
 
-    function runWrite(label, action, onSuccess) {
+    function runWrite(label, action, onSuccess, onFail) {
       setBusy(true);
       var p;
-      try { p = action(); } catch (e) { writeFail(label, e); return; }
-      if (!p || typeof p.then !== 'function') { writeFail(label, new Error('调用未返回 Promise')); return; }
-      p.then(function (res) { setBusy(false); clearAlert(); if (onSuccess) onSuccess(res); }, function (e) {
-        writeFail(label, e, function () { clearAlert(); runWrite(label, action, onSuccess); });
+      try { p = action(); } catch (e) { writeFail(label, e); if (onFail) onFail(e); return; }
+      if (!p || typeof p.then !== 'function') {
+        var bad = new Error('调用未返回 Promise');
+        writeFail(label, bad);
+        if (onFail) onFail(bad);
+        return;
+      }
+      p.then(function (res) { setBusy(false); clearAlert(false, label); if (onSuccess) onSuccess(res); }, function (e) {
+        writeFail(label, e, function () { clearAlert(true); runWrite(label, action, onSuccess, onFail); });
+        if (onFail) onFail(e);
       });
     }
 
@@ -1743,19 +1752,21 @@
 
     function loadAll() {
       if (!session.authed) { showLogin(''); return Promise.resolve(); }
-      if (syncInFlight) return Promise.resolve();
-      syncInFlight = true;
+      if (loadInFlight) return loadInFlight;
+      var gen = ++dataGen; // 作废正在飞的轮询，避免它用写入前的快照覆盖刚保存的数据
       $('#top-reminder').textContent = '正在从线上同步…';
-      return apiJson('/all').then(function (data) {
-        syncInFlight = false;
+      loadInFlight = apiJson('/all').then(function (data) {
+        loadInFlight = null;
+        if (gen !== dataGen) return;
         applyData(data);
         clearAlert();
         fillForms(); renderAll();
         $('#top-reminder').textContent = '数据已在线同步 · ' + state.expenses.length + ' 笔流水 · ' + state.summaries.length + ' 个月结 · ' + state.todos.length + ' 项待办';
       }, function (e) {
-        syncInFlight = false;
+        loadInFlight = null;
         readFail(e);
       });
+      return loadInFlight;
     }
 
     function setSetting(key, value) {
@@ -1772,27 +1783,46 @@
         });
       }, function (r) {
         if (r && r.record && r.record.id) state.settingIds[key] = String(r.record.id);
-        if (done) done();
+        done(true);
+      }, function (e) {
+        // v14: 失败也必须回调，否则整批设置停在半路，后面的键永远发不出去
+        done(false, e);
       });
     }
-    function flushSettings() {
+    function flushSettings(attempt) {
+      attempt = attempt || 0;
       var keys = Object.keys(pendingSettings);
       if (!keys.length) return;
       var batch = pendingSettings; pendingSettings = {};
-      var i = 0;
+      var i = 0, failed = 0;
       $('#budget-save-state').textContent = '正在保存到线上…';
       $('#freedom-save-state').textContent = '正在保存到线上…';
       function next() {
         if (i >= keys.length) {
+          if (failed) {
+            // 失败的、以及没来得及发的键都放回队列；最多自动重试两轮，之后交给「重试」按钮
+            keys.forEach(function (k) { if (!(k in pendingSettings)) pendingSettings[k] = String(batch[k]); });
+            if (attempt < 2) {
+              $('#budget-save-state').textContent = '保存失败，正在重试…';
+              $('#freedom-save-state').textContent = '保存失败，正在重试…';
+              clearTimeout(settingTimer);
+              settingTimer = setTimeout(function () { flushSettings(attempt + 1); }, 1500);
+            } else {
+              $('#budget-save-state').textContent = '保存失败，点上方「重试」';
+              $('#freedom-save-state').textContent = '保存失败，点上方「重试」';
+            }
+            return;
+          }
           $('#budget-save-state').textContent = '参数保存在线上';
           $('#freedom-save-state').textContent = '目标保存在线上';
-          if (Object.keys(pendingSettings).length) { clearTimeout(settingTimer); settingTimer = setTimeout(flushSettings, 150); }
+          if (Object.keys(pendingSettings).length) { clearTimeout(settingTimer); settingTimer = setTimeout(function () { flushSettings(0); }, 150); }
           return;
         }
         var k = keys[i++], v = String(batch[k]);
         pendingSettings[k] = v;
-        writeOneSetting(k, v, function () {
-          if (pendingSettings[k] === v) delete pendingSettings[k];
+        writeOneSetting(k, v, function (ok) {
+          if (ok) { if (pendingSettings[k] === v) delete pendingSettings[k]; }
+          else failed++;
           next();
         });
       }
@@ -1809,7 +1839,7 @@
     function isIncome(x) { return !!x && x.direction === '收入'; }
     function sum(arr) { return arr.filter(function (x) { return !isIncome(x); }).reduce(function (a, b) { return a + num(b.amount); }, 0); }
     function sumIn(arr) { return arr.filter(isIncome).reduce(function (a, b) { return a + num(b.amount); }, 0); }
-    function flexibleSpent(m) { return monthExpenses(m).filter(function (x) { return x.kind !== '固定'; }).reduce(function (a, b) { return a + num(b.amount); }, 0); }
+    function flexibleSpent(m) { return monthExpenses(m).filter(function (x) { return !isIncome(x) && x.kind !== '固定'; }).reduce(function (a, b) { return a + num(b.amount); }, 0); }
     function dailyAllowance() { var b = budget(); return b.income > 0 ? (b.income - b.fixed) / daysInMonth() : 0; }
     function equivalentHours(amount) { var r = budget().rate; return r > 0 ? num(amount) / r : 0; }
     function equivalent(amount) {
@@ -2023,7 +2053,7 @@
 
     function closeThemeMenu() {
       if (!themeMenuEl) return;
-      themeMenuEl.parentNode.removeChild(themeMenuEl);
+      if (themeMenuEl.parentNode) themeMenuEl.parentNode.removeChild(themeMenuEl);
       themeMenuEl = null;
       themeMenuAnchor = null;
       if (themeMenuListeners) {
@@ -2257,7 +2287,7 @@
       activate('expenses'); $('#expense-amount').focus();
     }
     function resetExpenseForm() {
-      editExpenseId = ''; $('#expense-form').reset(); $('#expense-date').value = localDate();
+      editExpenseId = ''; clearDraft('expense'); $('#expense-form').reset(); $('#expense-date').value = localDate();
       setDirection('#expense-form', '支出');
       $('#expense-form-title').textContent = '记下一笔'; $('#expense-submit').textContent = '保存支出'; $('#expense-cancel').hidden = true;
       $('#expense-equivalent-preview').textContent = '';
@@ -2400,7 +2430,7 @@
       activate('todos'); $('#todo-title').focus();
     }
     function resetTodoForm() {
-      editTodoId = ''; editTodoDone = '';
+      editTodoId = ''; editTodoDone = ''; clearDraft('todo');
       $('#todo-form').reset();
       $('#todo-form-title').textContent = '加一件事'; $('#todo-submit').textContent = '加入待办'; $('#todo-cancel').hidden = true;
     }
@@ -2437,7 +2467,7 @@
       updateSummaryPreview(); activate('monthly');
     }
     function resetMonthlyForm() {
-      editSummaryId = ''; $('#monthly-form').reset(); $('#summary-month').value = monthStr(0);
+      editSummaryId = ''; clearDraft('monthly'); $('#monthly-form').reset(); $('#summary-month').value = monthStr(0);
       $('#monthly-form-title').textContent = '填写本月账页'; $('#monthly-submit').textContent = '保存月度总结'; $('#monthly-cancel').hidden = true; updateSummaryPreview();
     }
     function removeSummary(s) {
@@ -2545,37 +2575,49 @@
         : '只改一个变量时，「' + winner.name + '」最快，约 ' + best + ' 个月达成，每月能多攒 ' + money(winner.extra) + '。把三个滑块调到自己真能坚持的程度更靠谱。';
     }
 
-    var DRAFT_KEY = 'wb_worker_ledger_draft_v1', DRAFT_FORMS = [['#dashboard-expense-form', 'quick'], ['#expense-form', 'expense'], ['#monthly-form', 'monthly'], ['#todo-form', 'todo']];
+    var DRAFT_PREFIX = 'wb_worker_ledger_draft_v2:', DRAFT_FORMS = [['#dashboard-expense-form', 'quick'], ['#expense-form', 'expense'], ['#monthly-form', 'monthly'], ['#todo-form', 'todo']];
     var draftTimer = null;
+    function draftKey(name) { return DRAFT_PREFIX + name; }
+    function draftSkip(name) {
+      if (name === 'expense' && editExpenseId) return true;
+      if (name === 'monthly' && editSummaryId) return true;
+      if (name === 'todo' && editTodoId) return true;
+      return false;
+    }
     function saveDraft() {
       clearTimeout(draftTimer);
       draftTimer = setTimeout(function () {
-        try {
-          var d = {};
-          DRAFT_FORMS.forEach(function (p) {
-            var f = $(p[0]); if (!f) return;
-            d[p[1]] = {};
-            Array.prototype.forEach.call(f.elements, function (c) { if (c.name && c.type !== 'submit' && c.type !== 'button') d[p[1]][c.name] = c.value; });
-          });
-          localStorage.setItem(DRAFT_KEY, JSON.stringify(d));
-        } catch (e) { /* 草稿缓存不可用时静默降级，业务数据仍以线上为准 */ }
+        DRAFT_FORMS.forEach(function (p) {
+          var f = $(p[0]); if (!f || draftSkip(p[1])) return;
+          try {
+            var d = {};
+            Array.prototype.forEach.call(f.elements, function (c) { if (c.name && c.type !== 'submit' && c.type !== 'button') d[c.name] = c.value; });
+            localStorage.setItem(draftKey(p[1]), JSON.stringify(d));
+          } catch (e) { /* 草稿缓存不可用时静默降级，业务数据仍以线上为准 */ }
+        });
       }, 300);
     }
     function restoreDraft() {
-      try {
-        var raw = localStorage.getItem(DRAFT_KEY);
-        if (!raw) return;
-        var d = JSON.parse(raw) || {};
-        DRAFT_FORMS.forEach(function (p) {
-          var f = $(p[0]); if (!f || !d[p[1]]) return;
-          Object.keys(d[p[1]]).forEach(function (k) { var c = f.elements.namedItem(k); if (c && !c.value) c.value = d[p[1]][k]; });
-        });
-      } catch (e) { /* 草稿损坏时忽略 */ }
+      DRAFT_FORMS.forEach(function (p) {
+        var f = $(p[0]); if (!f) return;
+        try {
+          var raw = localStorage.getItem(draftKey(p[1]));
+          if (!raw) return;
+          var d = JSON.parse(raw) || {};
+          Object.keys(d).forEach(function (k) { var c = f.elements.namedItem(k); if (c && !c.value) c.value = d[k]; });
+        } catch (e) { /* 草稿损坏时忽略 */ }
+      });
     }
-    function clearDraft() { try { localStorage.removeItem(DRAFT_KEY); } catch (e) { /* 忽略 */ } }
+    function clearDraft(name) {
+      var names = name ? [name] : DRAFT_FORMS.map(function (p) { return p[1]; });
+      names.forEach(function (n) { try { localStorage.removeItem(draftKey(n)); } catch (e) { /* 忽略 */ } });
+    }
 
     function bindEvents() {
       DRAFT_FORMS.forEach(function (p) { var f = $(p[0]); if (f) { f.addEventListener('input', saveDraft); f.addEventListener('change', saveDraft); } });
+      /* v14: 光标停在输入框不算编辑，只有真的输入过才暂停轮询 */
+      document.addEventListener('input', function (e) { var f = e.target && e.target.closest ? e.target.closest('form') : null; if (f) dirtyForms[f.id || 'form'] = true; }, true);
+      document.addEventListener('reset', function (e) { var f = e.target; if (f && f.id) delete dirtyForms[f.id]; }, true);
       $$('[data-target]').forEach(function (b) { b.addEventListener('click', function () { activate(b.dataset.target); }); });
       $('#retry-button').addEventListener('click', function () { var a = retryAction; clearAlert(); if (a) a(); });
       $('#sync-button').addEventListener('click', function () { clearAlert(); loadAll(); toast('正在重新同步线上数据'); });
@@ -2597,7 +2639,7 @@
         var dir = String(fd.get('direction') || '支出');
         var it = { date: localDate(), category: String(fd.get('category') || (dir === '收入' ? '生活费' : '其他')), amount: amt, note: String(fd.get('note') || ''), kind: String(fd.get('kind') || '弹性'), direction: dir };
         runWrite((dir === '收入' ? '记一笔收入 ' : '记一笔 ') + money(amt), function () { return apiJson('/expenses', { method: 'POST', body: expenseProps(it) }); }, function () {
-          e.target.reset(); clearDraft(); setDirection('#dashboard-expense-form', '支出'); $('#quick-equivalent').textContent = money(amt) + ' ≈ ' + equivalent(amt);
+          e.target.reset(); clearDraft('quick'); setDirection('#dashboard-expense-form', '支出'); $('#quick-equivalent').textContent = money(amt) + ' ≈ ' + equivalent(amt);
           toast((dir === '收入' ? '收入已存到线上' : '已存到线上') + ' · 约 ' + equivalent(amt)); loadAll();
         });
       });
@@ -2631,7 +2673,7 @@
         var it = { title: title, cycle: String(fd.get('cycle') || '一次性'), note: String(fd.get('note') || ''), start: start, due: due, doneAt: editTodoDone };
         var id = editTodoId, label = id ? '修改待办' : '添加待办「' + title + '」';
         runWrite(label, function () { return id ? apiJson('/todos/' + encodeURIComponent(id), { method: 'PUT', body: todoProps(it) }) : apiJson('/todos', { method: 'POST', body: todoProps(it) }); }, function () {
-          resetTodoForm(); clearDraft(); toast(id ? '待办已更新' : '已加入待办'); loadAll();
+          resetTodoForm(); clearDraft('todo'); toast(id ? '待办已更新' : '已加入待办'); loadAll();
         });
       });
       $('#todo-cancel').addEventListener('click', resetTodoForm);
@@ -2653,7 +2695,7 @@
         var it = { date: String(fd.get('date') || localDate()), category: String(fd.get('category') || (dir === '收入' ? '生活费' : '其他')), amount: amt, note: String(fd.get('note') || ''), kind: String(fd.get('kind') || '弹性'), direction: dir };
         var id = editExpenseId, label = id ? '修改流水' : (dir === '收入' ? '记一笔收入 ' : '记一笔 ') + money(amt);
         runWrite(label, function () { return id ? apiJson('/expenses/' + encodeURIComponent(id), { method: 'PUT', body: expenseProps(it) }) : apiJson('/expenses', { method: 'POST', body: expenseProps(it) }); }, function () {
-          resetExpenseForm(); clearDraft(); toast(id ? '修改已写回线上' : (dir === '收入' ? '收入已存到线上' : '已存到线上') + ' · 约 ' + equivalent(amt)); loadAll();
+          resetExpenseForm(); clearDraft('expense'); toast(id ? '修改已写回线上' : (dir === '收入' ? '收入已存到线上' : '已存到线上') + ' · 约 ' + equivalent(amt)); loadAll();
         });
       });
       $('#expense-cancel').addEventListener('click', resetExpenseForm);
@@ -2667,7 +2709,7 @@
         var it = { month: String(fd.get('month') || monthStr(0)), income: num(fd.get('income')), fixed: num(fd.get('fixed')), flexible: num(fd.get('flexible')) };
         var id = editSummaryId || (state.summaries.filter(function (s) { return s.month === it.month; })[0] || {}).id;
         runWrite('保存月度总结 ' + it.month, function () { return id ? apiJson('/summaries/' + encodeURIComponent(id), { method: 'PUT', body: summaryProps(it) }) : apiJson('/summaries', { method: 'POST', body: summaryProps(it) }); }, function () {
-          resetMonthlyForm(); clearDraft(); toast('月度总结已写回线上'); loadAll();
+          resetMonthlyForm(); clearDraft('monthly'); toast('月度总结已写回线上'); loadAll();
         });
       });
       $('#monthly-cancel').addEventListener('click', resetMonthlyForm);

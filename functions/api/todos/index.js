@@ -3,7 +3,7 @@
  *   GET  → 全部待办（一次性 / 每周 / 每月 / 长期，含开始与截止日期）
  *   POST → 新增一条，返回带 id 的记录
  */
-import { json, fail, readBody } from '../_shared.js';
+import { json, fail, readBody, dbFail } from '../_shared.js';
 import { TODO_COLUMNS, normalizeTodo, selectColumns } from '../_model.js';
 
 export async function onRequestGet({ env }) {
@@ -13,7 +13,7 @@ export async function onRequestGet({ env }) {
     ).all();
     return json({ ok: true, todos: results || [] });
   } catch (error) {
-    return fail(`读取待办失败：${error.message || error}`, 500);
+    return dbFail('读取待办失败', error);
   }
 }
 
@@ -32,7 +32,7 @@ export async function onRequestPost({ request, env }) {
       .run();
     return json({ ok: true, record: row }, 201);
   } catch (error2) {
-    return fail(`保存待办失败：${error2.message || error2}`, 500);
+    return dbFail('保存待办失败', error2);
   }
 }
 

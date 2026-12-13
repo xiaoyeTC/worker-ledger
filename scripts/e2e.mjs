@@ -7,6 +7,10 @@ import path from 'node:path';
 const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const BASE = process.env.BASE || 'http://127.0.0.1:8788/';
 const PASS = process.env.PASSCODE || 'dev-passcode';
+// 每轮测试数据都带唯一前缀，清理时只删自己造的，绝不碰真实数据。
+const RUN = 'E2E#' + Date.now().toString(36);
+const tag = (s) => `${RUN}-${s}`;
+const IS_LOCAL = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(BASE);
 const OUT = path.resolve('docs/screenshots');
 fs.mkdirSync(OUT, { recursive: true });
 
@@ -129,6 +133,13 @@ const login = `(() => {
   return 'submitted';
 })()`;
 
+// 登录返回 no-input / no-button / submitted，必须断言，否则遮罩没出现时后面全是假绿。
+const submitLogin = async (page, label) => {
+  const r = await page.js(login);
+  // no-input = 这个 profile 已经有会话（同一次运行里 B 页会重复登录），不是失败。
+  log(r === 'submitted' || r === 'no-input', `${label}: 登录状态正常`, r);
+};
+
 
 const AUDIT = `(() => {
   const iw = innerWidth;
@@ -164,7 +175,9 @@ try {
   await pa.goto(BASE);
 
   log(await pa.waitFor(`!!document.querySelector('[data-login-input]')`), 'mobile: 401 -> 口令遮罩出现');
-  log((await pa.js(`document.querySelector('[data-login-msg]').textContent`)).includes('') , 'mobile: 遮罩可读');
+  // 遮罩初始状态 msg 是空的，可读性看提示语/占位符
+  const maskText = (await pa.js(`document.body.textContent`)).trim();
+  log(maskText.includes('访问口令'), 'mobile: 遮罩可读', maskText.slice(0, 30));
   await pa.shot('01-login-390.png');
 
   // wrong passcode first
@@ -174,24 +187,25 @@ try {
   const msg = await pa.js(`document.querySelector('[data-login-msg]').textContent`);
   log(/口令|错误|不对/.test(msg), 'mobile: 错误口令有中文提示', msg);
 
-  await pa.js(login);
+  await submitLogin(pa, 'mobile');
   log(await pa.waitFor(`!document.querySelector('[data-login-input]')`), 'mobile: 正确口令进入');
-  log(await pa.waitFor(`document.querySelectorAll('#dashboard-recent-list > *').length >= 0 && !document.querySelector('#storage-alert')?.offsetParent`), 'mobile: 加载完成无错误横幅');
+  log(await pa.waitFor(`!document.querySelector('#storage-alert')?.offsetParent`), 'mobile: 加载完成无错误横幅');
 
-  // 清掉上一轮中断留下的测试数据，避免断言被历史数据干扰
-  const purged = await pa.js(`(async () => {
+  // 清掉历史轮次留下的测试数据：只删带 E2E# 前缀的记录（前缀只由本脚本产生）。
+  // 非本地环境默认不清理（对生产库 DELETE 是真删），要清必须显式 ALLOW_PROD_CLEANUP=1。
+  const canClean = IS_LOCAL || process.env.ALLOW_PROD_CLEANUP === '1';
+  const purged = canClean ? await pa.js(`(async () => {
+    const TAG = 'E2E#';
     const d = await fetch('/api/all', { credentials: 'same-origin' }).then((r) => r.json());
-    const notes = ['食堂午饭', '家教两小时', '算式记账', '改这一笔'];
-    const titles = ['写期末报告', '还图书馆的书', '交社团费', '买洗衣液'];
     let n = 0;
     for (const e of d.expenses || []) {
-      if (notes.some((k) => String(e['备注'] || '').includes(k))) { await fetch('/api/expenses/' + e.id, { method: 'DELETE', credentials: 'same-origin' }); n++; }
+      if (String(e['备注'] || '').startsWith(TAG)) { await fetch('/api/expenses/' + e.id, { method: 'DELETE', credentials: 'same-origin' }); n++; }
     }
     for (const t of d.todos || []) {
-      if (titles.includes(String(t['标题'] || '').trim())) { await fetch('/api/todos/' + t.id, { method: 'DELETE', credentials: 'same-origin' }); n++; }
+      if (String(t['标题'] || '').startsWith(TAG)) { await fetch('/api/todos/' + t.id, { method: 'DELETE', credentials: 'same-origin' }); n++; }
     }
     return n;
-  })()`);
+  })()`) : 0;
   if (purged) console.log('  (清理上一轮测试数据 ' + purged + ' 条)');
   await pa.goto(BASE);
   await pa.waitFor(`!document.querySelector('[data-login-input]')`);
@@ -210,7 +224,7 @@ try {
     f.querySelector('[data-segmented] button[data-dir="收入"]').click();
     f.elements.namedItem('amount').value = '320';
     f.elements.namedItem('category').value = '兼职';
-    f.elements.namedItem('note').value = '家教两小时';
+    f.elements.namedItem('note').value = ${JSON.stringify(tag('家教两小时'))};
     f.requestSubmit();
   })()`);
   log(await pa.waitFor(`document.querySelector('#dashboard-recent-list').textContent.includes('家教两小时')`), 'mobile: 新收入出现在最近 4 笔');
@@ -223,7 +237,7 @@ try {
     f.querySelector('[data-segmented] button[data-dir="支出"]').click();
     f.elements.namedItem('amount').value = '18.5';
     f.elements.namedItem('category').value = '吃饭';
-    f.elements.namedItem('note').value = '食堂午饭';
+    f.elements.namedItem('note').value = ${JSON.stringify(tag('食堂午饭'))};
     f.requestSubmit();
   })()`);
   log(await pa.waitFor(`document.querySelector('#dashboard-recent-list').textContent.includes('食堂午饭')`), 'mobile: 新支出出现在最近 4 笔');
@@ -252,7 +266,7 @@ try {
     i.dispatchEvent(new Event('input', { bubbles: true }));
     const f = document.querySelector('#expense-form');
     f.elements.namedItem('category').value = '吃饭';
-    f.elements.namedItem('note').value = '算式记账';
+    f.elements.namedItem('note').value = ${JSON.stringify(tag('算式记账'))};
     f.requestSubmit();
   })()`);
   log(await pa.waitFor(`document.querySelector('#expense-list').textContent.includes('算式记账')`), '记账页: 算式金额能保存');
@@ -291,7 +305,7 @@ try {
   const cardOf = (title) => `[...document.querySelectorAll('#todo-list .todo-item')].find((x) => x.textContent.includes(${JSON.stringify(title)}))`;
 
   // 逾期：截止 = 昨天
-  await pa.js(addTodo('交高数作业', await dayOffset(-2), await dayOffset(-1)));
+  await pa.js(addTodo(tag('交高数作业'), await dayOffset(-2), await dayOffset(-1)));
   log(await pa.waitFor(`document.querySelector('#todo-list').textContent.includes('交高数作业')`), '待办: 新增成功（带开始/截止）');
   log(await pa.js(`!!document.querySelector('#todo-list .todo-item.overdue')`), '待办: 截止早于今天自动标为逾期');
   log(await pa.js(`document.querySelector('#todo-list .todo-due.overdue').textContent.includes('逾期 1 天')`), '待办: 逾期天数显示正确', await pa.js(`document.querySelector('#todo-list .todo-due')?.textContent`));
@@ -302,12 +316,12 @@ try {
   log(box.w === box.h && box.w >= 20 && box.w <= 26, '待办: 勾选框是正方形圆点而非竖椭圆', JSON.stringify(box));
 
   // 今天：截止 = 今天
-  await pa.js(addTodo('还图书馆的书', '', await dayOffset(0)));
+  await pa.js(addTodo(tag('还图书馆的书'), '', await dayOffset(0)));
   log(await pa.waitFor(`document.querySelector('#todo-list').textContent.includes('还图书馆的书')`), '待办: 今天的任务新增成功');
   log((await pa.js(`[...document.querySelectorAll('#todo-list .todo-group-title')].map((x) => x.textContent).join(',')`)).includes('今天'), '待办: 出现「今天」分组');
 
   // 以后：截止 = 第 10 天
-  await pa.js(addTodo('写期末报告', '', await dayOffset(10)));
+  await pa.js(addTodo(tag('写期末报告'), '', await dayOffset(10)));
   log(await pa.waitFor(`document.querySelector('#todo-list').textContent.includes('写期末报告')`), '待办: 远期任务新增成功');
   log((await pa.js(`[...document.querySelectorAll('#todo-list .todo-group-title')].map((x) => x.textContent).join(',')`)).includes('以后'), '待办: 远期任务进「以后」分组');
 
@@ -354,7 +368,7 @@ try {
   await pb.viewport(390, 844);
   await pb.goto(BASE);
   log(await pb.waitFor(`!!document.querySelector('[data-login-input]')`), '无痕: 独立 profile 也要求口令');
-  await pb.js(login);
+  await submitLogin(pb, '无痕');
   log(await pb.waitFor(`!document.querySelector('[data-login-input]')`), '无痕: 登录成功');
   log(await pb.waitFor(`document.querySelector('#dashboard-recent-list').textContent.includes('食堂午饭')`), '无痕: 见到另一浏览器写入的流水');
   log((await pb.js(`document.querySelector('#dashboard-recent-list').textContent`)).includes('家教两小时'), '无痕: 收入记录同样存在');
@@ -367,13 +381,13 @@ try {
   await pa.waitFor(`document.querySelector('[data-section="expenses"]').classList.contains('active')`);
   await pa.js(`(() => { const c = [...document.querySelectorAll('#expense-list .record-card')].find((x) => x.textContent.includes('食堂午饭')); c.querySelector('.record-actions .secondary').click(); })()`);
   log(await pa.waitFor(`document.querySelector('#expense-form-title').textContent.includes('改')`), '编辑: 表单切到编辑态', await pa.js(`document.querySelector('#expense-form-title').textContent`));
-  await pa.js(`(() => { const f = document.querySelector('#expense-form'); f.elements.namedItem('amount').value = '22'; f.elements.namedItem('note').value = '食堂午饭（改）'; f.requestSubmit(); })()`);
+  await pa.js(`(() => { const f = document.querySelector('#expense-form'); f.elements.namedItem('amount').value = '22'; f.elements.namedItem('note').value = ${JSON.stringify(tag('食堂午饭（改）'))}; f.requestSubmit(); })()`);
   log(await pa.waitFor(`document.querySelector('#expense-list').textContent.includes('食堂午饭（改）')`), '编辑: 保存后列表更新');
 
   // ---- verify edit visible in B via polling ----
   log(await pb.waitFor(`document.querySelector('#dashboard-recent-list').textContent.includes('食堂午饭（改）')`, 15000), '轮询: B 无需刷新即可同步（≤10 秒轮询）');
   await pb.goto(BASE);
-  await pb.js(login);
+  await submitLogin(pb, '无痕-编辑');
   await pb.waitFor(`!document.querySelector('[data-login-input]')`);
   await pb.js(`document.querySelector('#mobile-nav [data-target="expenses"]').click()`);
   await pb.waitFor(`document.querySelector('[data-section="expenses"]').classList.contains('active')`);
@@ -388,7 +402,7 @@ try {
   await pa.js(`(() => { const c = [...document.querySelectorAll('#expense-list .record-card')].find((x) => x.textContent.includes('食堂午饭（改）')); c.querySelector('.record-actions .danger').click(); })()`);
   log(await pa.waitFor(`!document.querySelector('#expense-list').textContent.includes('食堂午饭（改）')`), '删除: 二次确认后列表中消失');
   await pb.goto(BASE);
-  await pb.js(login);
+  await submitLogin(pb, '无痕-删除');
   await pb.waitFor(`!document.querySelector('[data-login-input]')`);
   await pb.js(`document.querySelector('#mobile-nav [data-target="expenses"]').click()`);
   await pb.waitFor(`document.querySelector('[data-section="expenses"]').classList.contains('active')`);
@@ -541,6 +555,22 @@ try {
   const errs = [...pa.errors, ...pb.errors].filter((e) => !/favicon|Failed to load resource: the server responded with a status of 401/.test(e));
   log(errs.length === 0, '控制台无报错', errs.slice(0, 5).join(' | '));
   if (errs.length) console.log(errs.slice(0, 10).join('\n'));
+
+  // 收尾清理：只删带 E2E# 前缀的记录，避免把测试数据留在真实账本里
+  if (canClean) {
+    const left = await pa.js(`(async () => {
+      const d = await fetch('/api/all', { credentials: 'same-origin' }).then((r) => r.json());
+      let n = 0;
+      for (const e of d.expenses || []) {
+        if (String(e['备注'] || '').startsWith('E2E#')) { await fetch('/api/expenses/' + e.id, { method: 'DELETE', credentials: 'same-origin' }); n++; }
+      }
+      for (const t of d.todos || []) {
+        if (String(t['标题'] || '').startsWith('E2E#')) { await fetch('/api/todos/' + t.id, { method: 'DELETE', credentials: 'same-origin' }); n++; }
+      }
+      return n;
+    })()`);
+    if (left) console.log('  (收尾清理测试数据 ' + left + ' 条)');
+  }
 } finally {
   pa?.close(); pb?.close();
   A.stop(); B.stop();

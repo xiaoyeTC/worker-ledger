@@ -68,11 +68,16 @@ export function localDate(d = new Date()) {
 }
 
 export function isDate(value) {
-  return /^\d{4}-\d{2}-\d{2}$/.test(value);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
 }
 
 export function isMonth(value) {
-  return /^\d{4}-\d{2}$/.test(value);
+  if (!/^\d{4}-\d{2}$/.test(value)) return false;
+  const [y, m] = value.split('-').map(Number);
+  return y >= 2000 && y <= 2100 && m >= 1 && m <= 12;
 }
 
 /** 定长比较，避免通过响应时间猜口令。 */
@@ -130,13 +135,23 @@ export function parseCookies(header) {
     if (i < 0) continue;
     const k = chunk.slice(0, i).trim();
     if (!k) continue;
-    out[k] = decodeURIComponent(chunk.slice(i + 1).trim());
+    const raw = chunk.slice(i + 1).trim();
+    // 畸形百分号编码（如 %）会让 decodeURIComponent 抛 URIError，退化成原文即可
+    try {
+      out[k] = decodeURIComponent(raw);
+    } catch {
+      out[k] = raw;
+    }
   }
   return out;
 }
 
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
 export function sessionCookie(token, request, maxAge = SESSION_TTL) {
-  const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
+  // 线上恒为 https，固定加 Secure；只有本地 wrangler dev（http://127.0.0.1）不加，否则浏览器不存
+  const host = new URL(request.url).hostname;
+  const secure = LOCAL_HOSTS.has(host) ? '' : '; Secure';
   return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
 }
 
@@ -145,21 +160,29 @@ export function clearedCookie(request) {
 }
 
 /**
- * 三种凭证都接受：
- *  1. Cookie ledger_session（浏览器默认）
- *  2. Header X-Ledger-Token: <访问口令>
- *  3. Header Authorization: Bearer <访问口令>
+ * 只认签名会话：Cookie ledger_session 或 Authorization: Bearer <会话 token>。
+ * 不再接受「口令原文」作为头凭证——那条路径不经过 login_guard 限速，等于给爆破留后门。
  */
 export async function isAuthorized(request, env) {
   const cookies = parseCookies(request.headers.get('cookie'));
-  if (cookies[SESSION_COOKIE] && (await verifyToken(env, cookies[SESSION_COOKIE]))) return true;
-
-  const headerToken = request.headers.get('x-ledger-token');
-  if (headerToken && safeEqual(headerToken, env.ACCESS_PASSCODE)) return true;
+  const cookieToken = cookies[SESSION_COOKIE];
+  if (cookieToken && (await verifyToken(env, cookieToken))) return true;
 
   const auth = request.headers.get('authorization') || '';
-  if (/^Bearer\s+/i.test(auth) && safeEqual(auth.replace(/^Bearer\s+/i, ''), env.ACCESS_PASSCODE)) {
-    return true;
-  }
+  const bearer = /^Bearer\s+/i.test(auth) ? auth.replace(/^Bearer\s+/i, '').trim() : '';
+  if (bearer && (await verifyToken(env, bearer))) return true;
   return false;
+}
+
+/**
+ * D1 异常统一出口：日志留在服务端（wrangler tail 可见），
+ * 客户端只拿到可读文案与合适的状态码，不泄露 SQL / 表结构。
+ */
+export function dbFail(prefix, error, status = 500) {
+  console.error(`[d1] ${prefix}`, (error && (error.stack || error.message)) || error);
+  const msg = String((error && error.message) || error || '');
+  if (/UNIQUE constraint failed/i.test(msg)) return fail(`${prefix}：记录已存在，请刷新后重试`, 409);
+  if (/NOT NULL constraint failed/i.test(msg)) return fail(`${prefix}：缺少必填字段`, 400);
+  if (/FOREIGN KEY constraint failed/i.test(msg)) return fail(`${prefix}：关联记录不存在`, 400);
+  return fail(`${prefix}，请稍后重试`, status);
 }

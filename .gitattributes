@@ -1,0 +1,8 @@
+# 统一用 LF：Windows 上也能跑，避免每次编辑整文件 diff
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.woff2 binary

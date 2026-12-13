@@ -3,7 +3,7 @@
  *   GET  → 全部流水（支出与收入，按日期倒序）
  *   POST → 新增一条，返回带 id 的记录
  */
-import { json, fail, readBody } from '../_shared.js';
+import { json, fail, readBody, dbFail } from '../_shared.js';
 import { EXPENSE_COLUMNS, normalizeExpense, selectColumns } from '../_model.js';
 
 async function partTimeRate(env) {
@@ -19,7 +19,7 @@ export async function onRequestGet({ env }) {
     ).all();
     return json({ ok: true, expenses: results || [] });
   } catch (error) {
-    return fail(`读取流水失败：${error.message || error}`, 500);
+    return dbFail('读取流水失败', error);
   }
 }
 
@@ -37,7 +37,7 @@ export async function onRequestPost({ request, env }) {
       .run();
     return json({ ok: true, record: row }, 201);
   } catch (error2) {
-    return fail(`保存流水失败：${error2.message || error2}`, 500);
+    return dbFail('保存流水失败', error2);
   }
 }
 

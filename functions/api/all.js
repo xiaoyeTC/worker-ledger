@@ -38,7 +38,7 @@ export async function onRequestGet({ env }) {
       serverTime: new Date().toISOString(),
     });
   } catch (error) {
-    return fail(`读取数据失败：${error.message || error}`, 500);
+    return dbFail('读取数据失败', error);
   }
 }
 

@@ -4,7 +4,7 @@
  *   PUT    → 全量/部分更新（合并旧值后按 schema 校验）
  *   DELETE → 删除
  */
-import { json, fail, readBody } from '../_shared.js';
+import { json, fail, readBody, dbFail } from '../_shared.js';
 import { EXPENSE_COLUMNS, normalizeExpense, selectColumns } from '../_model.js';
 
 async function findRow(env, id) {
@@ -44,7 +44,7 @@ export async function onRequestPut({ params, request, env }) {
       .run();
     return json({ ok: true, record: row });
   } catch (error2) {
-    return fail(`更新流水失败：${error2.message || error2}`, 500);
+    return dbFail('更新流水失败', error2);
   }
 }
 
@@ -56,7 +56,7 @@ export async function onRequestDelete({ params, env }) {
     await env.DB.prepare('DELETE FROM expenses WHERE id = ?').bind(params.id).run();
     return json({ ok: true, id: params.id });
   } catch (error) {
-    return fail(`删除流水失败：${error.message || error}`, 500);
+    return dbFail('删除流水失败', error);
   }
 }
 
