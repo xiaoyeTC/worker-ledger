@@ -32,3 +32,5 @@ docs/screenshots/*
 !docs/screenshots/09f-skin-journal-1440.png
 !docs/screenshots/09g-skin-menu-1440.png
 .v6.html
+
+/backups/
