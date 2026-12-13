@@ -126,6 +126,10 @@ npx wrangler pages deploy public --project-name worker-ledger --branch main
 
 > 注意：环境变量在**部署时**注入。在面板里改了 `ACCESS_PASSCODE` 必须重新部署一次才生效，旧部署会继续用旧口令。
 
+> 变量有「文本」和「密钥」两种类型：密钥写进去就不可回读（面板显示「值已加密」），改只能整条覆盖；文本可以随时在面板里看和改。
+> 但 `wrangler pages deploy` 会用 `wrangler.toml` 的 `[vars]` 覆盖项目里的**文本**变量——把口令设成文本又用 wrangler 部署，值会被打回去。
+> 所以公开仓库里建议保持「密钥」类型 + `wrangler pages secret put`；如果确实要文本（方便在面板改），就把值放在部署时临时注入，别提交进仓库。
+
 ## API
 
 所有接口同源，除 `POST /api/login` 外都需要会话 Cookie；未授权返回 `401 {"ok":false,"error":"..."}`。

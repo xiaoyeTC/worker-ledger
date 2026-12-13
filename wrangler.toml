@@ -10,5 +10,3 @@ database_name = "worker-ledger-db"
 # npx wrangler d1 create worker-ledger-db 的输出里复制过来
 database_id = "00000000-0000-0000-0000-000000000000"
 
-[vars]
-APP_NAME = "打工人小账本"

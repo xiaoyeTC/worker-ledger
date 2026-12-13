@@ -74,6 +74,10 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))" \
 
 - 两个变量都缺失时，`/api/*` 返回 `500 服务端未配置访问口令`，页面会提示而不是白屏。
 - 改口令：重跑第一条命令即可，**已签发的会话仍然有效**（token 只由 `AUTH_SECRET` 签名）；要让旧会话立刻失效，就同时换 `AUTH_SECRET`。
+
+> 变量有「文本」和「密钥」两种类型：密钥写进去就不可回读（面板显示「值已加密」），改只能整条覆盖；文本可以随时在面板里看和改。
+> 但 `wrangler pages deploy` 会用 `wrangler.toml` 的 `[vars]` 覆盖项目里的**文本**变量——把口令设成文本又用 wrangler 部署，值会被打回去。
+> 所以公开仓库里建议保持「密钥」类型 + `wrangler pages secret put`；如果确实要文本（方便在面板改），就把值放在部署时临时注入，别提交进仓库。
 - 密钥只存 Cloudflare 侧，不进仓库；本地开发用 `.dev.vars`（已在 `.gitignore` 里）。
 
 ## 5. 部署
