@@ -3,7 +3,7 @@
 一个跑在 Cloudflare 上的记账小应用：**Cloudflare Pages 托管静态页 + Pages Functions 提供 REST API + D1 存数据**。
 零前端框架、零 CDN、零构建步骤，一个 `wrangler pages deploy` 就能上线，数据只有一份在 D1 里——换设备、换浏览器、无痕窗口打开都是同一本账。
 
-界面是奶油薄荷手账风：桌面侧栏 / 手机底部 Tab、内联 SVG 图标、小猪存钱罐插画、原生 SVG 存款曲线。
+界面默认是奶油薄荷手账风（另有「暖纸」「拾光」两套皮肤，每套可选浅色 / 深色 / 跟随系统）：桌面侧栏或顶部导航 / 手机底部 Tab、内联 SVG 图标、小猪存钱罐插画、原生 SVG 存款曲线。
 功能上除了常规流水与月度总结，还有「10 秒记账」（每笔支出换算成要打多久工）、自由基金与安全垫、校园预算、校园待办和大学生情景模拟。
 
 ![桌面端首页](docs/screenshots/06-dashboard-1440.png)
@@ -25,13 +25,13 @@
 
 ## 特性
 
-- **一份数据，多端同步**：页面每 7 秒轮询 `GET /api/all`；写入期间、表单聚焦时、标签页隐藏时自动暂停，不会覆盖你正在填的表单。
+- **一份数据，多端同步**：页面每 7 秒轮询 `GET /api/all`；正在提交写入（`busyCount > 0`）或标签页隐藏时暂停；只有你正在编辑已有记录时才不回填表单，不会覆盖正在输入的内容；预算参数保存完成后轮询自动恢复（v16）。
 - **访问口令 + 会话**：`ACCESS_PASSCODE` 放环境变量，登录后签发 HMAC 签名的 HttpOnly Cookie（30 天）。未授权 API 一律 401，前端弹口令遮罩而不是白屏。
 - **防爆破**：按来源 IP（只存 `sha256(ip|AUTH_SECRET)`）统计失败次数，15 分钟内错 5 次锁 10 分钟，期间口令正确也返回 429。
 - **金额支持算式**：金额框可以直接写 `15+15`、`3×4`、`20÷5`、`(2+3)*4`，边输边显示结果，失焦后落成数字；手写递归下降解析器，不用 `eval`。
 - **主题三态**：浅色（太阳）/ 深色（月亮）/ 自动（跟随系统），选择写回 `settings.theme`，跨设备保持。
 - **三套皮肤**：奶油薄荷（原版手账）/ 暖纸（首富的记账本）/ 拾光（大学生活手记），和主题放在同一个菜单里，选择写回 `settings.skin`；每套皮肤各有浅色与深色两版，共 6 种外观。
-- **失败可见**：读写失败有中文提示和「重试」按钮，不静默丢数据；`localStorage` 只做首帧主题预着色和未提交草稿，不当主存储。
+- **失败可见**：读写失败有中文提示和「重试」按钮，不静默丢数据；重试新建流水 / 待办时复用同一个客户端 id，服务端幂等（重复提交返回 `duplicate: true`），不会重复入账；`localStorage` 只做首帧主题预着色和未提交草稿，不当主存储。
 - **原生实现**：无 React/Vue，无 npm 前端依赖，无 CDN；图标是内联 SVG sprite，曲线是手写 SVG path。
 
 ## 技术栈
@@ -106,23 +106,28 @@ npx wrangler pages dev public --port 8788 --ip 127.0.0.1
 最短路径（细节和排错见 [`docs/DEPLOY.md`](docs/DEPLOY.md)）：
 
 ```bash
-# 1. 建库，把输出的 database_id 填进 wrangler.toml
+# 1. 建库：输出里的 database_id 填进 wrangler.toml（本地开发与 d1 命令要用）
 npx wrangler d1 create worker-ledger-db
 
-# 2. 建表 + 灌初始数据
+# 2. 建表 + 灌初始数据（schema.sql 幂等，会建 5 张表）
 npx wrangler d1 execute worker-ledger-db --remote --file=./schema.sql
 npx wrangler d1 execute worker-ledger-db --remote --file=./seed.sql
 
-# 3. 口令与签名密钥（存成 Pages secret，不要写进仓库）
+# 3. 建 Pages 项目
+npx wrangler pages project create worker-ledger --production-branch main
+
+# 4. 口令与签名密钥（写进 Pages 环境变量，不要进仓库）
 npx wrangler pages secret put ACCESS_PASSCODE --project-name worker-ledger
 npx wrangler pages secret put AUTH_SECRET     --project-name worker-ledger
 
-# 4. 建项目并部署
-npx wrangler pages project create worker-ledger --production-branch main
+# 5. 部署
 npx wrangler pages deploy public --project-name worker-ledger --branch main
 ```
 
 部署完拿到 `https://<项目名>.pages.dev`。想绑自己的域名，见 `docs/DEPLOY.md` 的「绑定自定义域名」。
+
+> **⚠️ 第一次部署前还要在面板绑一次 D1**：本仓库的 `wrangler.toml` 故意不写 `pages_build_output_dir`（原因见下），`wrangler pages deploy` 会忽略该文件，里面的 `[[d1_databases]]` 只对本地 `wrangler pages dev` 和 `wrangler d1` 命令生效，**不会**被带进线上部署。请到 Cloudflare 面板 → Workers & Pages → `worker-ledger` → **Settings → Bindings**（旧版界面在 **Functions → D1 database bindings**）添加一条 D1 database binding：变量名 `DB` → 数据库 `worker-ledger-db`，保存后重新部署一次（`npx wrangler pages deploy public --project-name worker-ledger --branch main`）才会生效。没绑定时页面能打开，但所有 `/api/*` 会返回 500（`env.DB` 未定义）。
+> 如果你更希望让 `wrangler.toml` 当配置源：把 `database_id` 换成真实 id 并取消注释 `pages_build_output_dir = "public"`，之后每次 `wrangler pages deploy` 都会按文件写入 D1 绑定与 `[vars]`；代价是面板里的变量 / 绑定变成只读（见下）。
 
 > 注意：环境变量在**部署时**注入。在面板里改了 `ACCESS_PASSCODE` 必须重新部署一次才生效，旧部署会继续用旧口令。
 
@@ -150,6 +155,13 @@ npx wrangler pages deploy public --project-name worker-ledger --branch main
 | GET / POST | `/api/login` | 查会话状态 / 用口令换 Cookie |
 | POST | `/api/logout` | 清 Cookie |
 
+写接口的幂等约定（v16）：
+
+- `POST /api/expenses`、`POST /api/todos` 可以带客户端生成的 `id`（8–64 位字母、数字、`-` 或 `_`，前端用 `crypto.randomUUID()`）。同一个 `id` 重复提交不会多插一条，返回 `200 {"ok":true,"record":{…},"duplicate":true}`；首次创建返回 `201`。
+- `PUT /api/expenses/:id`、`PUT /api/summaries/:id`、`PUT /api/todos/:id` 是整条替换，重复提交结果相同。
+- `DELETE /api/expenses/:id`、`/api/summaries/:id`、`/api/todos/:id` 幂等：记录已经不存在也返回 `200 {"ok":true,"id":"…"}`。
+- `POST /api/summaries` 按「月份」upsert，`POST /api/settings` 按「设置键」upsert，天然幂等。
+
 字段用中文列名，和数据库一一对应，例如一条流水：
 
 ```json
@@ -175,12 +187,12 @@ npx wrangler pages deploy public --project-name worker-ledger --branch main
 | `todos` | 标题 / 周期 / 备注 / 开始 / 截止 / 完成于 |
 | `login_guard` | 键（`sha256(ip + AUTH_SECRET)` 前 16 字节 hex）/ 失败次数 / 更新时间 / 锁定到 |
 
-每张业务表都带 `id`（`crypto.randomUUID()`）与 `updated_at`；`settings` 以「设置键」为主键。
+每张业务表都带 `id`（前端新建时用 `crypto.randomUUID()` 生成，服务端也接受自己生成的合法 id）与 `updated_at`；`settings` 以「设置键」为主键。收入流水的 `支出类型` 存空串（v16 起不再写「弹性」）。
 索引见 `schema.sql`，`login_guard` 的清理在登录成功与失败计数时顺带做。
 
 ## 鉴权与安全
 
-- 口令只存在 Pages secret（`ACCESS_PASSCODE`），比较时用常量时间比较，错误响应延迟 400ms 抹平时序差异。
+- 口令只存在 Pages 环境变量（`ACCESS_PASSCODE`，密钥或文本类型都行；生产用文本类型是为了能在面板里直接改），比较时用常量时间比较，错误响应延迟 400ms 抹平时序差异。
 - 会话 token = `v1.<过期秒>.<HMAC-SHA256>`，签名密钥是 `AUTH_SECRET`，服务端校验，客户端无法伪造；Cookie 是 `HttpOnly; SameSite=Lax; Secure`（HTTPS 下）。
 - 改 `ACCESS_PASSCODE` 不会踢掉已登录的浏览器；要让所有旧会话立刻失效，换 `AUTH_SECRET`。
 - 数据库里不存明文 IP，`login_guard` 只存哈希。
@@ -195,7 +207,7 @@ npx wrangler pages deploy public --project-name worker-ledger --branch main
 
 `scripts/e2e.mjs` 用 CDP 直接驱动本机 Edge/Chrome，覆盖 128 项断言：401 → 口令遮罩 → 错误口令中文提示 → 登录 → 记收入/支出 → 金额算式 → 待办增删改查与分组 → 换独立 profile（等同无痕）看到同一份数据 → 修改 → 轮询同步 → 删除 → 390px 与 1440px 无横向滚动 → 逐元素越界扫描 → 主题三态 → 皮肤切换与写回 → 切回奶油薄荷后侧栏仍在 → 删除二次确认 → 首页文案轮换 → 控制台无报错。
 
-其中最后 39 项是 v16 审查修复的专项回归（见下文「v16 审查修复」）：记账时轮询不再停摆、草稿完整恢复（含方向/分类/日期）、响应丢失后重试不重复入账（客户端生成 id + 服务端幂等）、待办按有效截止日判断逾期与分组（每周跨周滚动、每月按月末钳制）、「今天 N 件」不再把逾期算进去、负值 KPI 用警示色、弹性超支文案、收入不再带「支出类型」与「约 N 小时兼职」、月结编辑锁月份且金额支持两位小数、「用本月流水填充」不再四舍五入到元、情景模拟三态（未设目标 / 已达成 / 正常）、图表小金额刻度自适应、主题菜单键盘导航、待办筛选 aria-pressed、手机端待办操作按钮 44px。
+其中新增的 39 项是 v16 审查修复的专项回归（见下文「v16 审查修复」）：记账时轮询不再停摆、草稿完整恢复（含方向/分类/日期）、响应丢失后重试不重复入账（客户端生成 id + 服务端幂等）、待办按有效截止日判断逾期与分组（每周跨周滚动、每月按月末钳制）、「今天 N 件」不再把逾期算进去、负值 KPI 用警示色、弹性超支文案、收入不再带「支出类型」与「约 N 小时兼职」、月结编辑锁月份且金额支持两位小数、「用本月流水填充」不再四舍五入到元、情景模拟三态（未设目标 / 已达成 / 正常）、图表小金额刻度自适应、主题菜单键盘导航、待办筛选 aria-pressed、手机端待办操作按钮 44px。
 
 ```bash
 # 本地
@@ -225,12 +237,12 @@ npx wrangler d1 execute worker-ledger-db --local --file=./scripts/cleanup-data.s
 | --- | --- |
 | `db.query(...)` | `fetch('/api/all')` + 本地按表拆分 |
 | `db.addRecord / updateRecord / deleteRecord` | `POST/PUT/DELETE /api/{表}` |
-| `db.onUpdated` | 7 秒轮询 + 数据签名比对（`syncTimer` / `busyCount` 防抖） |
-| `runWrite` 失败重试 | 保留：失败给中文提示 + 「重试」按钮，点了重放同一个写操作 |
+| `db.onUpdated` | 7 秒轮询 + 数据签名比对（`POLL_MS=7000`、`pollInFlight` / `busyCount` 防抖、`dataGen` 丢弃过期响应） |
+| `runWrite` 失败重试 | 保留：失败给中文提示 + 「重试」按钮，点了重放同一个写操作；新建时前端预先生成 `id`，服务端幂等，重放不会重复入账（v16） |
 
 ### 皮肤系统
 
-皮肤只换「颜色 + 圆角 + 数字字体 + 背景纹理」，不动 DOM 结构和布局，所以三套皮肤共用一套模板：
+皮肤主要换「颜色 + 圆角 + 数字字体 + 背景纹理」，版式上只把已有节点在侧栏与顶栏之间搬动（见下面「换版式」），不重写 DOM，所以三套皮肤共用一套模板：
 
 - `html` 上两个属性：`data-theme`（light / dark）与 `data-skin`（mint / paper / journal），组合成 6 种外观。
 - 每套皮肤在 `html[data-theme="…"][data-skin="…"]` 下覆写全部 28 个 CSS token（`--paper` / `--ink` / `--positive` / `--brand` / `--line` / `--radius` …），选择器权重高于 `:root` 与 `html[data-theme="dark"]`。

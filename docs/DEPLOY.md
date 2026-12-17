@@ -29,6 +29,8 @@ database_id   = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
 
 把 `database_id` 填进 `wrangler.toml` 的 `[[d1_databases]]` 段（`binding` 必须保持 `"DB"`，代码里用的是 `env.DB`）。
 
+> 这段配置供本地 `wrangler pages dev` 与 `wrangler d1` 命令使用；**线上的 D1 绑定不来自它**（本仓库的 `wrangler.toml` 没有 `pages_build_output_dir`，部署时会被忽略，见 §4 与 §5）。
+
 ## 2. 建表 + 初始数据
 
 ```bash
@@ -36,7 +38,7 @@ npx wrangler d1 execute worker-ledger-db --remote --file=./schema.sql
 npx wrangler d1 execute worker-ledger-db --remote --file=./seed.sql
 ```
 
-- `schema.sql` 幂等（`CREATE TABLE IF NOT EXISTS`），可以重复执行；全新库建四张表：`expenses`、`summaries`、`settings`、`todos`。
+- `schema.sql` 幂等（`CREATE TABLE IF NOT EXISTS`），可以重复执行；全新库建五张表：`expenses`、`summaries`、`settings`、`todos`、`login_guard`（登录限速用，`/api/all` 不返回它）。
 - `seed.sql` 由 `node scripts/import-csv.mjs` 从 `cloudflare-handoff/data/*.csv` 生成；原始 CSV 里流水与月结都是空的，所以只写入 `theme=light` 和一组「校园预算」示例值（`monthlyIncome=1200`、`monthlyFixed=100`、`flexBudget=200`、`weeklyClassHours=4`、`weeklyStudyHours=15`）。想灌自己的数据：把 CSV 换成真实内容后重新生成即可。
 - **已经上线的旧库**（v1，没有 `收支` 列和 `todos` 表）只跑一次增量迁移，不要重跑 `seed.sql`（会把预算改回示例值）：
 
@@ -95,7 +97,9 @@ npx wrangler pages deploy public --project-name worker-ledger --branch main --co
 - `public/` 静态资源（只有 `index.html`）
 - `functions/` 下的 Pages Functions（自动打包为 `_worker.js`）
 
-> 绑定来源：Pages 会读取 `wrangler.toml` 里的 `[[d1_databases]]`，因此不需要在控制台手工绑定。若你改用控制台 Git 集成，请在 **Settings → Functions → D1 database bindings** 里补一条 `DB → worker-ledger-db`。
+> **绑定来源（重要）**：本仓库的 `wrangler.toml` 故意不写 `pages_build_output_dir`（这样面板里的变量才是可编辑的，见 §4），所以 `wrangler pages deploy` 会忽略该文件——`[[d1_databases]]` 只对本地 `wrangler pages dev` 和 `wrangler d1` 命令生效，**不会**被带进线上部署。因此首次部署前必须在 Cloudflare 面板手工绑定一次：Workers & Pages → `worker-ledger` → **Settings → Bindings**（旧版界面在 **Functions → D1 database bindings**）→ 添加 **D1 database**，变量名 `DB` → 数据库 `worker-ledger-db`，保存后重新 `wrangler pages deploy` 一次才生效。漏绑时页面能打开，但所有 `/api/*` 都会返回 `500`（Pages Functions 里 `env.DB` 为 `undefined`）。
+>
+> 若改用控制台 Git 集成部署，同样要在面板补这条绑定。反过来，如果你更希望由配置文件当配置源：把真实 `database_id` 填进 `wrangler.toml` 并取消注释 `pages_build_output_dir = "public"`，之后每次 `wrangler pages deploy` 都会按文件写入 D1 绑定与 `[vars]`；代价是面板里的变量 / 绑定整块变成只读。
 
 ## 5.5 绑定自定义域名（可选）
 
@@ -180,10 +184,10 @@ npx wrangler pages deployment list --project-name worker-ledger
 npx wrangler pages deploy public --project-name worker-ledger --branch main
 ```
 
-D1 数据不随部署变化；要清空数据执行：
+D1 数据不随部署变化。下面的 SQL 会清空**全部**业务数据（流水、月结、待办、设置、登录限速记录），**只允许在你自己的测试环境执行，生产账本不要跑**；生产误删只能靠 `wrangler d1 time-travel restore` 回滚：
 
 ```bash
-printf 'DELETE FROM expenses; DELETE FROM summaries; DELETE FROM settings;\n' > reset.sql
+printf 'DELETE FROM expenses; DELETE FROM summaries; DELETE FROM todos; DELETE FROM settings; DELETE FROM login_guard;\n' > reset.sql
 npx wrangler d1 execute worker-ledger-db --remote --file=./reset.sql
 rm reset.sql
 ```
