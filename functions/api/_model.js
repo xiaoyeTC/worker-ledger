@@ -80,7 +80,8 @@ export function normalizeExpense(input, rate = 0) {
       金额: amount,
       备注: str(pick(body, '备注', '')).slice(0, 500),
       换算工时: hours,
-      支出类型: KINDS.includes(kind) ? kind : '弹性',
+      // 收入没有「固定/弹性」之分，统一存空串；支出仍只允许 固定/弹性
+      支出类型: direction === '收入' ? '' : KINDS.includes(kind) ? kind : '弹性',
       收支: direction,
     },
   };

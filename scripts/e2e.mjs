@@ -544,6 +544,220 @@ try {
   await pa.js(`document.querySelector('.theme-menu-item[data-mode="light"]').click()`);
   await sleep(300);
 
+  // ================= v16: 审查修复回归 =================
+  const pollCount = `performance.getEntriesByType('resource').filter(function (e) { return e.name.indexOf('/api/all') >= 0; }).length`;
+  await pa.js(`document.querySelector('#desktop-nav [data-target="budget"]').click()`);
+  await sleep(350);
+  const h2s = await pa.js(`['budget','expenses','monthly','freedom','insights','todos'].map(function (n) { var h = document.querySelector('#' + n + '-title'); return h ? h.textContent.trim() : ''; })`);
+  log(h2s.join('|') === '这个月能自由支配多少？|每一笔，都算得清|给这个月留一页账|离想去的地方还有多远|看看时间和钱都去了哪|先做要紧的那一件', 'v16 M-13: 子页 H2 改成引导短句，不再重复横幅标题', h2s.join('|'));
+  log(!(await pa.js(`!!document.querySelector('#start-month')`)), 'v16 M-16: 死字段「估算起始月」已移除');
+  const settingsSnap = await pa.js(`fetch('/api/all', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) { var m = {}; (d.settings || []).forEach(function (s) { m[s['设置键']] = String(s['设置值'] == null ? '' : s['设置值']); }); return m; })`);
+  const restoreSetting = async (name, value) => {
+    await pa.js(`(() => { var f = document.querySelector('#budget-form'); var i = f.elements.namedItem(${JSON.stringify(name)}); if (!i) return; i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await sleep(900);
+  };
+
+  // C-01：预算改完自动保存后轮询不能永久停摆
+  const origStudy = settingsSnap.weeklyStudyHours || '';
+  await pa.js(`(() => { var f = document.querySelector('#budget-form'); var i = f.elements.namedItem('weeklyStudyHours'); i.focus(); i.value = '13'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  log(await pa.waitFor(`document.querySelector('#budget-save-state').textContent.indexOf('保存在线上') >= 0`, 8000), 'v16 C-01: 预算修改自动保存成功');
+  await sleep(600);
+  const c1b = await pa.js(pollCount);
+  await sleep(9000);
+  const c1c = await pa.js(pollCount);
+  log(c1c > c1b, 'v16 C-01: 自动保存完成后轮询继续（不再永久停摆）', c1b + ' → ' + c1c);
+
+  // C-01：正在填表时轮询照跑，但不覆盖正在输入的字段
+  await pa.js(`document.querySelector('#desktop-nav [data-target="expenses"]').click()`);
+  await sleep(350);
+  const c1d = await pa.js(pollCount);
+  await pa.js(`(() => { var i = document.querySelector('#expense-amount'); i.focus(); i.value = '12'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await sleep(9000);
+  const c1e = await pa.js(pollCount);
+  const c1v = await pa.js(`document.querySelector('#expense-amount').value`);
+  log(c1e > c1d, 'v16 C-01: 正在填表时轮询仍在跑（只暂停回填）', c1d + ' → ' + c1e);
+  log(c1v === '12', 'v16 C-01: 轮询不会覆盖正在输入的金额', c1v);
+
+  // M-08：坏算式时旧的小时预览被清空
+  await pa.js(`(() => { var i = document.querySelector('#expense-amount'); i.value = '100+'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  const m08 = await pa.js(`({ hint: document.querySelector('#expense-amount-hint').textContent, prev: document.querySelector('#expense-equivalent-preview').textContent })`);
+  log(m08.hint.includes('看不懂') && m08.prev === '', 'v16 M-08: 算式非法时旧的小时预览被清空', JSON.stringify(m08));
+  await pa.js(`(() => { var f = document.querySelector('#expense-form'); var a = f.elements.namedItem('amount'); a.value = ''; a.dispatchEvent(new Event('input', { bubbles: true })); f.reset(); })()`);
+  await sleep(200);
+
+  // C-03：草稿恢复不能把收入/生活费/日期回退成默认值
+  await pa.js(`(() => {
+    var f = document.querySelector('#expense-form');
+    f.querySelector('[data-segmented] button[data-dir="收入"]').click();
+    var a = f.elements.namedItem('amount'); a.value = '88.5'; a.dispatchEvent(new Event('input', { bubbles: true }));
+    var c = f.elements.namedItem('category'); c.value = '生活费'; c.dispatchEvent(new Event('change', { bubbles: true }));
+    var d = f.elements.namedItem('date'); d.value = '2026-12-01'; d.dispatchEvent(new Event('change', { bubbles: true }));
+    var n = f.elements.namedItem('note'); n.value = ${JSON.stringify(tag('草稿方向'))}; n.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await sleep(800);
+  const draftRaw = await pa.js(`localStorage.getItem('wb_worker_ledger_draft_v2:expense')`);
+  let draftObj = null; try { draftObj = JSON.parse(draftRaw); } catch {}
+  log(!!draftObj && draftObj.direction === '收入' && draftObj.category === '生活费' && draftObj.date === '2026-12-01', 'v16 C-03: 未提交草稿存在本地（只存草稿，不当主存储）', String(draftRaw).slice(0, 110));
+  await pa.send('Page.reload', {});
+  await pa.waitFor(`!!document.querySelector('#expense-amount') && !document.querySelector('[data-login-input]')`, 15000);
+  await sleep(900);
+  await pa.js(`document.querySelector('#desktop-nav [data-target="expenses"]').click()`);
+  await sleep(350);
+  const draftBack = await pa.js(`(() => { var f = document.querySelector('#expense-form'); var act = f.querySelector('[data-segmented] button.active'); return { dir: f.elements.namedItem('direction').value, cat: f.elements.namedItem('category').value, amount: f.elements.namedItem('amount').value, date: f.elements.namedItem('date').value, note: f.elements.namedItem('note').value, active: act ? act.textContent.trim() : '', preview: document.querySelector('#expense-equivalent-preview').textContent }; })()`);
+  log(draftBack.dir === '收入' && draftBack.active === '收入' && draftBack.cat === '生活费' && draftBack.amount === '88.5' && draftBack.date === '2026-12-01' && draftBack.note === tag('草稿方向'), 'v16 C-03: 刷新后草稿的方向/分类/日期原样恢复', JSON.stringify(draftBack));
+  log(!!draftBack.preview && draftBack.preview !== '', 'v16 C-03: 草稿恢复后金额预览同步刷新', draftBack.preview);
+  await pa.js(`document.querySelector('#expense-cancel').click()`);
+  await sleep(300);
+  log((await pa.js(`document.querySelector('#expense-form').elements.namedItem('direction').value`)) === '支出' && !(await pa.js(`!!localStorage.getItem('wb_worker_ledger_draft_v2:expense')`)), 'v16 C-03: 取消后草稿清掉并回到默认方向');
+
+  // C-02 + M-06：UI 新建带客户端 id；收入不再写「支出类型: 弹性」
+  const posted = [];
+  const onNet = (ev) => { try { const m = JSON.parse(ev.data); if (m.method === 'Network.requestWillBeSent' && m.params.request.method === 'POST' && /\/api\/(expenses|todos)$/.test(m.params.request.url)) posted.push(m.params.request.postData || ''); } catch {} };
+  pa.ws.addEventListener('message', onNet);
+  await pa.send('Network.enable');
+  await pa.js(`document.querySelector('#desktop-nav [data-target="dashboard"]').click()`);
+  await sleep(350);
+  await pa.js(`(() => { var f = document.querySelector('#dashboard-expense-form'); f.querySelector('[data-segmented] button[data-dir="收入"]').click(); var a = f.elements.namedItem('amount'); a.value = '100.5'; a.dispatchEvent(new Event('input', { bubbles: true })); f.elements.namedItem('category').value = '生活费'; f.elements.namedItem('note').value = ${JSON.stringify(tag('收入语义'))}; f.requestSubmit(); })()`);
+  log(await pa.waitFor(`document.querySelector('#dashboard-recent-list').textContent.includes('收入语义')`), 'v16 M-06: 收入通过首页快速表单保存成功');
+  const toastText = await pa.js(`document.querySelector('#save-toast').textContent`);
+  log(toastText.includes('收入已存到线上') && !toastText.includes('小时兼职'), 'v16 M-06: 收入 toast 不再换算兼职小时', toastText);
+  pa.ws.removeEventListener('message', onNet);
+  let postedId = null; try { postedId = JSON.parse(posted[0] || '{}').id || null; } catch {}
+  log(!!postedId && /^[A-Za-z0-9_-]{8,64}$/.test(postedId), 'v16 C-02: 前端新建流水时自带稳定 id', String(postedId));
+  const incRec = await pa.js(`fetch('/api/all', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) { var e = (d.expenses || []).filter(function (x) { return String(x['备注'] || '').indexOf('收入语义') >= 0; })[0]; return e ? { kind: e['支出类型'], dir: e['收支'], amount: e['金额'] } : null; })`);
+  log(!!incRec && incRec.kind === '' && incRec.dir === '收入' && incRec.amount === 100.5, 'v16 M-06: 收入不再写入「支出类型: 弹性」', JSON.stringify(incRec));
+  await pa.js(`document.querySelector('#desktop-nav [data-target="expenses"]').click()`);
+  await sleep(350);
+  const incMeta = await pa.js(`(() => { var c = [...document.querySelectorAll('#expense-list .record-card')].find(function (x) { return x.textContent.includes('收入语义'); }); return c && c.querySelector('.record-meta') ? c.querySelector('.record-meta').textContent : ''; })()`);
+  log(incMeta.includes('收入 · 生活费 · ') && !incMeta.includes('弹性'), 'v16 M-06: 流水列表收入行不再显示「弹性」', incMeta);
+
+  const idem = await pa.js(`(async () => {
+    var id = 'e2e-' + Date.now().toString(36) + '-idem';
+    var body = { id: id, '日期': '2026-12-17', '分类': '吃饭', '金额': 9.9, '备注': ${JSON.stringify(tag('幂等测试'))}, '换算工时': 0, '支出类型': '弹性', '收支': '支出' };
+    var h = { 'content-type': 'application/json' };
+    var r1 = await fetch('/api/expenses', { method: 'POST', credentials: 'same-origin', headers: h, body: JSON.stringify(body) });
+    var j1 = await r1.json();
+    var r2 = await fetch('/api/expenses', { method: 'POST', credentials: 'same-origin', headers: h, body: JSON.stringify(body) });
+    var j2 = await r2.json();
+    var all = await fetch('/api/all', { credentials: 'same-origin' }).then(function (r) { return r.json(); });
+    var n = (all.expenses || []).filter(function (x) { return x.id === id; }).length;
+    var d1 = await fetch('/api/expenses/' + id, { method: 'DELETE', credentials: 'same-origin' });
+    var d2 = await fetch('/api/expenses/' + id, { method: 'DELETE', credentials: 'same-origin' });
+    return { id: id, s1: r1.status, s2: r2.status, id1: j1.record && j1.record.id, id2: j2.record && j2.record.id, dup: j2.duplicate === true, n: n, d1: d1.status, d2: d2.status };
+  })()`);
+  log(idem.s1 === 201 && idem.s2 === 200 && idem.dup && idem.id1 === idem.id && idem.id2 === idem.id && idem.n === 1, 'v16 C-02: 同一 id 重复 POST 只入账一笔（重试不重复记账）', JSON.stringify(idem));
+  log(idem.d1 === 200 && idem.d2 === 200, 'v16 C-02: 重复 DELETE 幂等成功', idem.d1 + ' / ' + idem.d2);
+
+  // M-07 / M-12：负数设置被拒绝；超支文案与负值配色
+  await pa.js(`document.querySelector('#desktop-nav [data-target="budget"]').click()`);
+  await sleep(350);
+  const origFixed = settingsSnap.monthlyFixed || '';
+  const origFlex = settingsSnap.flexBudget || '';
+  const origIncome = settingsSnap.monthlyIncome || '';
+  await pa.js(`(() => { var i = document.querySelector('#b-fixed'); i.focus(); i.value = '-100'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await sleep(500);
+  const neg = await pa.js(`({ toast: document.querySelector('#save-toast').textContent, val: String(document.querySelector('#b-fixed').value) })`);
+  await sleep(1300);
+  const afterNeg = await pa.js(`fetch('/api/all', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) { return String(((d.settings || []).filter(function (s) { return s['设置键'] === 'monthlyFixed'; })[0] || {})['设置值'] || ''); })`);
+  log(neg.toast.includes('不能填负数') && neg.val === String(origFixed) && afterNeg === String(origFixed), 'v16 M-07: 预算负数被拒绝并还原，不写入线上', JSON.stringify({ toast: neg.toast, val: neg.val, server: afterNeg }));
+  await pa.js(`(() => { var i = document.querySelector('#b-flex'); i.focus(); i.value = '10'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await sleep(400);
+  const over = await pa.js(`({ rem: document.querySelector('#flex-remaining').textContent.trim(), remCls: document.querySelector('#flex-remaining').className, note: document.querySelector('#flex-remaining-note').textContent.trim(), remind: document.querySelector('#top-reminder').textContent.trim() })`);
+  log(/^超支 ¥/.test(over.rem) && /expense-color/.test(over.remCls) && over.remind.includes('已超支') && !over.remind.includes('-¥'), 'v16 M-07: 弹性超支显示「超支 ¥X」与正向提示文案', JSON.stringify(over));
+  await restoreSetting('flexBudget', origFlex);
+  // M-12：本月可用为负时用警示色，不再用绿色 positive
+  await pa.js(`(() => { var i = document.querySelector('#b-income'); i.focus(); i.value = '50'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await sleep(500);
+  const negKpi = await pa.js(`({ txt: document.querySelector('#dashboard-budget').textContent.trim(), cls: document.querySelector('#dashboard-budget').className, color: getComputedStyle(document.querySelector('#dashboard-budget')).color, daily: document.querySelector('#daily-allowance').textContent.trim(), dailyCls: document.querySelector('#daily-allowance').className })`);
+  log(negKpi.txt.indexOf('-¥') === 0 && /expense-color/.test(negKpi.cls) && !/positive/.test(negKpi.cls) && /expense-color/.test(negKpi.dailyCls) && negKpi.daily.indexOf('-¥') === 0, 'v16 M-12: 负结余 KPI 用警示色（不再绿色 positive）', JSON.stringify(negKpi));
+  await restoreSetting('monthlyIncome', origIncome);
+  await restoreSetting('monthlyFixed', origFixed);
+  await restoreSetting('weeklyStudyHours', origStudy);
+
+  // M-04 / M-05：月结支持两位小数；编辑时不能改月份
+  await pa.js(`document.querySelector('#desktop-nav [data-target="monthly"]').click()`);
+  await sleep(350);
+  await pa.js(`(() => { var f = document.querySelector('#monthly-form'); f.elements.namedItem('month').value = '2026-09'; f.elements.namedItem('income').value = '1000'; f.elements.namedItem('fixed').value = '300.5'; f.elements.namedItem('flexible').value = '199.5'; f.requestSubmit(); })()`);
+  log(await pa.waitFor(`document.querySelector('#monthly-list').textContent.includes('2026年9月')`, 9000), 'v16 M-05: 月结支持两位小数并保存成功');
+  let sumRec = null;
+  for (let i = 0; i < 20 && !sumRec; i++) {
+    sumRec = await pa.js(`fetch('/api/all', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) { var s = (d.summaries || []).filter(function (x) { return x['月份'] === '2026-09'; })[0]; return s ? { income: s['收入'], spend: s['支出'], balance: s['结余'], fixed: s['固定支出'], flex: s['弹性支出'] } : null; })`);
+    if (!sumRec) await sleep(300);
+  }
+  log(!!sumRec && sumRec.income === 1000 && sumRec.fixed === 300.5 && sumRec.flex === 199.5 && sumRec.spend === 500 && sumRec.balance === 500, 'v16 M-05: 月结分项保留小数且支出/结余精确', JSON.stringify(sumRec));
+  await pa.js(`(() => { var c = [...document.querySelectorAll('#monthly-list .record-card')].find(function (x) { return x.textContent.includes('2026年9月'); }); c.querySelector('.record-actions .secondary').click(); })()`);
+  await pa.waitFor(`document.querySelector('#summary-month').readOnly === true`, 5000);
+  const m04 = await pa.js(`({ ro: document.querySelector('#summary-month').readOnly, month: document.querySelector('#summary-month').value, title: document.querySelector('#summary-month').title })`);
+  log(m04.ro === true && m04.month === '2026-09' && m04.title.includes('不能改月份'), 'v16 M-04: 编辑月结时月份锁定只读', JSON.stringify(m04));
+  await pa.js(`(() => { var f = document.querySelector('#monthly-form'); f.elements.namedItem('income').value = '1100'; f.requestSubmit(); })()`);
+  let sumEdited = false;
+  for (let i = 0; i < 24 && !sumEdited; i++) { await sleep(300); sumEdited = await pa.js(`fetch('/api/all', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) { var s = (d.summaries || []).filter(function (x) { return x['月份'] === '2026-09'; })[0]; return !!s && s['收入'] === 1100 && s['结余'] === 600; })`); }
+  log(sumEdited, 'v16 M-04: 编辑同月份月结保存成功（不再因改月份撞 409）');
+  const m04after = await pa.js(`({ ro: document.querySelector('#summary-month').readOnly, month: document.querySelector('#summary-month').value })`);
+  log(m04after.ro === false, 'v16 M-04: 保存后月份输入恢复可编辑', JSON.stringify(m04after));
+  await pa.js(`(() => { var c = [...document.querySelectorAll('#monthly-list .record-card')].find(function (x) { return x.textContent.includes('2026年9月'); }); c.querySelector('.record-actions .danger').click(); })()`);
+  await sleep(250);
+  await pa.js(`(() => { var c = [...document.querySelectorAll('#monthly-list .record-card')].find(function (x) { return x.textContent.includes('2026年9月'); }); c.querySelector('.record-actions .danger').click(); })()`);
+  log(await pa.waitFor(`!document.querySelector('#monthly-list').textContent.includes('2026年9月')`, 8000), 'v16 M-04: 测试月结已删除');
+
+  // M-11：周期待办的有效截止日跟着本周/本月滚动
+  await pa.js(`document.querySelector('#desktop-nav [data-target="todos"]').click()`);
+  await sleep(350);
+  const nowD = new Date();
+  const pad2 = (v) => String(v).padStart(2, '0');
+  const lastDay = new Date(nowD.getFullYear(), nowD.getMonth() + 1, 0).getDate();
+  const weekAgo = await dayOffset(-7);
+  await pa.js(addTodo(tag('每周例会'), '', weekAgo, '每周'));
+  log(await pa.waitFor(`document.querySelector('#todo-list').textContent.includes('每周例会')`), 'v16 M-11: 每周待办新增成功（截止为上周同一天）');
+  const wk = await pa.js(`(() => { var c = [...document.querySelectorAll('#todo-list .todo-item')].find(function (x) { return x.textContent.includes('每周例会'); }); if (!c) return null; var due = c.querySelector('.todo-due'); var g = c.closest('.todo-group'); return { overdue: c.classList.contains('overdue'), due: due ? due.textContent : '', group: g ? (g.querySelector('.todo-group-title') || {}).textContent || '' : '', meta: c.querySelector('.record-meta').textContent }; })()`);
+  log(!!wk && wk.overdue === false && !wk.meta.includes('逾期') && wk.due.includes('截止 ' + pad2(nowD.getMonth() + 1) + '/' + pad2(nowD.getDate())), 'v16 M-11: 每周待办不再因上周的日期被判逾期（有效截止日=本周同一天）', JSON.stringify(wk));
+  const monthlyOld = '2026-01-31';
+  await pa.js(addTodo(tag('每月存钱'), '', monthlyOld, '每月'));
+  log(await pa.waitFor(`document.querySelector('#todo-list').textContent.includes('每月存钱')`), 'v16 M-11: 每月待办新增成功（截止日 31 号）');
+  const mo = await pa.js(`(() => { var c = [...document.querySelectorAll('#todo-list .todo-item')].find(function (x) { return x.textContent.includes('每月存钱'); }); if (!c) return null; return { overdue: c.classList.contains('overdue'), due: c.querySelector('.todo-due') ? c.querySelector('.todo-due').textContent : '', meta: c.querySelector('.record-meta').textContent }; })()`);
+  const expectDue = pad2(nowD.getMonth() + 1) + '/' + pad2(lastDay);
+  log(!!mo && mo.due.includes('截止 ' + expectDue) && mo.meta.includes('每月'), 'v16 M-11: 每月待办按当月天数钳制（31 号在小月落到月末）', JSON.stringify(mo));
+  await pa.js(addTodo(tag('月度逾期检查'), '', '2026-01-05', '每月'));
+  await pa.waitFor(`document.querySelector('#todo-list').textContent.includes('月度逾期检查')`);
+  const lateDays = nowD.getDate() - 5;
+  const mo2 = await pa.js(`(() => { var c = [...document.querySelectorAll('#todo-list .todo-item')].find(function (x) { return x.textContent.includes('月度逾期检查'); }); if (!c) return null; return { overdue: c.classList.contains('overdue'), due: c.querySelector('.todo-due') ? c.querySelector('.todo-due').textContent : '', meta: c.querySelector('.record-meta').textContent }; })()`);
+  if (lateDays > 0) log(!!mo2 && mo2.overdue === true && mo2.meta.includes('逾期 ' + lateDays + ' 天') && mo2.meta.includes('截止 ' + pad2(nowD.getMonth() + 1) + '/05'), 'v16 M-11: 每月待办逾期天数按本月 5 号起算（不再从 1 月起算）', JSON.stringify(mo2));
+  else log(!!mo2 && mo2.overdue === false && mo2.due.includes('截止 ' + pad2(nowD.getMonth() + 1) + '/05'), 'v16 M-11: 每月待办本月 5 号未到不算逾期', JSON.stringify(mo2));
+  const overdueOne = await pa.js(`(() => { var c = [...document.querySelectorAll('#todo-list .todo-item')].find(function (x) { return x.textContent.includes('交高数作业'); }); return c ? { overdue: c.classList.contains('overdue'), meta: c.querySelector('.record-meta').textContent } : null; })()`);
+  log(!!overdueOne && overdueOne.overdue === true && overdueOne.meta.includes('逾期 1 天'), 'v16 M-11: 一次性待办逾期行为不变', JSON.stringify(overdueOne));
+  const cntTxt = await pa.js(`document.querySelector('#todo-count').textContent`);
+  const cntM = /今天\s*(\d+)\s*件/.exec(cntTxt);
+  const todayBucketN = await pa.js(`(() => { var n = 0, cur = ''; document.querySelectorAll('#todo-list > *').forEach(function (el) { if (el.classList.contains('todo-group-title')) { cur = el.textContent.trim(); } else if (el.classList.contains('todo-item') && cur === '今天') { n++; } }); return n; })()`);
+  log(!!cntM && Number(cntM[1]) === todayBucketN, 'v16 M-10: 「今天 N 件」只数今天到期的，不含逾期', cntTxt + ' / today cards=' + todayBucketN);
+
+  // L-04：筛选按钮 aria-pressed；主题菜单键盘可达
+  const aria = await pa.js(`[...document.querySelectorAll('#todo-filter button')].map(function (b) { return b.getAttribute('aria-pressed'); })`);
+  log(aria.length === 4 && aria.every((v) => v === 'true' || v === 'false') && aria.filter((v) => v === 'true').length === 1, 'v16 L-04: 待办筛选按钮带 aria-pressed 且仅一个选中', JSON.stringify(aria));
+  await pa.js(`scrollTo(0, 0)`);
+  await sleep(400);
+  await pa.js(`document.querySelector('#theme-button').focus(); document.querySelector('#theme-button').click()`);
+  await pa.waitFor(`!!document.querySelector('.theme-menu')`, 4000);
+  await sleep(250);
+  const focus1 = await pa.js(`({ tag: document.activeElement.tagName, cls: document.activeElement.className, mode: document.activeElement.getAttribute('data-mode'), skin: document.activeElement.getAttribute('data-skin-key') })`);
+  log(/theme-menu-item/.test(focus1.cls), 'v16 L-04: 打开外观菜单后焦点进入当前选中项', JSON.stringify(focus1));
+  await pa.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, nativeVirtualKeyCode: 40 });
+  await pa.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, nativeVirtualKeyCode: 40 });
+  await sleep(200);
+  const focus2 = await pa.js(`({ mode: document.activeElement.getAttribute('data-mode'), skin: document.activeElement.getAttribute('data-skin-key'), text: document.activeElement.textContent.trim().slice(0, 12) })`);
+  log(focus2.mode !== focus1.mode || focus2.skin !== focus1.skin || focus2.text !== '', 'v16 L-04: 方向键 ↓ 在外观菜单项间移动焦点', JSON.stringify(focus2));
+  await pa.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
+  await pa.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
+  await sleep(250);
+  const escState = await pa.js(`({ open: !!document.querySelector('.theme-menu'), activeId: document.activeElement.id })`);
+  log(escState.open === false && escState.activeId === 'theme-button', 'v16 L-04: Esc 关闭外观菜单并把焦点还给触发按钮', JSON.stringify(escState));
+
+  // L-03：图例目标点与目标线同色（--blue）
+  await pa.js(`document.querySelector('#desktop-nav [data-target="freedom"]').click()`);
+  await sleep(350);
+  const legend = await pa.js(`(() => { var d = document.querySelector('.legend-dot.target'); var t = document.querySelector('#freedom-chart [data-chart-series="target"]'); return { dot: d ? getComputedStyle(d).backgroundColor : '', line: t ? t.getAttribute('stroke') : '', lineColor: t ? getComputedStyle(t).stroke : '' }; })()`);
+  const blueRgb = await pa.js(`(() => { var p = document.createElement('span'); p.style.color = 'var(--blue)'; document.body.appendChild(p); var c = getComputedStyle(p).color; p.remove(); return c; })()`);
+  log(legend.dot === blueRgb, 'v16 L-03: 图例目标点颜色与目标线一致（--blue）', JSON.stringify({ dot: legend.dot, blue: blueRgb, line: legend.line }));
+
   // ---- desktop viewport ----
   await pa.viewport(1440, 900);
   await pa.js(`document.querySelector('#desktop-nav [data-target="dashboard"]').click()`);

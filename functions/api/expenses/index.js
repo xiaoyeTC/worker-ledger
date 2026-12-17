@@ -29,12 +29,22 @@ export async function onRequestPost({ request, env }) {
   if (error) return fail(error, 400);
 
   try {
-    await env.DB.prepare(
+    // 幂等写入：客户端为每条新流水生成稳定 id，网络抖动后用同一 id 重试时不会重复入账
+    const res = await env.DB.prepare(
       `INSERT INTO expenses (${selectColumns(EXPENSE_COLUMNS)})
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+       ON CONFLICT(id) DO NOTHING`,
     )
       .bind(row.id, row['日期'], row['分类'], row['金额'], row['备注'], row['换算工时'], row['支出类型'], row['收支'])
       .run();
+    if (!res.meta || !res.meta.changes) {
+      const existing = await env.DB.prepare(
+        `SELECT ${selectColumns(EXPENSE_COLUMNS)} FROM expenses WHERE id = ?`,
+      )
+        .bind(row.id)
+        .first();
+      if (existing) return json({ ok: true, record: existing, duplicate: true }, 200);
+    }
     return json({ ok: true, record: row }, 201);
   } catch (error2) {
     return dbFail('保存流水失败', error2);

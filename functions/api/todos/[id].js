@@ -41,9 +41,7 @@ export async function onRequestPut({ params, request, env }) {
 }
 
 export async function onRequestDelete({ params, env }) {
-  const existing = await findRow(env, params.id);
-  if (!existing) return fail('待办不存在', 404);
-
+  // 幂等删除：记录已不存在也视为成功
   try {
     await env.DB.prepare('DELETE FROM todos WHERE id = ?').bind(params.id).run();
     return json({ ok: true, id: params.id });

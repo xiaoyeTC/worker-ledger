@@ -22,14 +22,24 @@ export async function onRequestPost({ request, env }) {
   if (error) return fail(error, 400);
 
   try {
-    await env.DB.prepare(
-      `INSERT INTO todos (${selectColumns(TODO_COLUMNS)}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    // 幂等写入：同一 id 重试不会生成第二条待办
+    const res = await env.DB.prepare(
+      `INSERT INTO todos (${selectColumns(TODO_COLUMNS)}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO NOTHING`,
     )
       .bind(
         row.id, row['标题'], row['周期'], row['备注'],
         row['开始'], row['截止'], row['完成于'], row['更新时间'],
       )
       .run();
+    if (!res.meta || !res.meta.changes) {
+      const existing = await env.DB.prepare(
+        `SELECT ${selectColumns(TODO_COLUMNS)} FROM todos WHERE id = ?`,
+      )
+        .bind(row.id)
+        .first();
+      if (existing) return json({ ok: true, record: existing, duplicate: true }, 200);
+    }
     return json({ ok: true, record: row }, 201);
   } catch (error2) {
     return dbFail('保存待办失败', error2);
